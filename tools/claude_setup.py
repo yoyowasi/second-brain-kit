@@ -168,9 +168,20 @@ def copy_hooks(hook_dir):
     print(f"Installed: {hook_dir} ({', '.join(HOOK_FILES)})")
 
 
+def linked_to_kit(src, dst):
+    """dst 가 킷 폴더 src 와 같은 곳(킷을 가리키는 심볼릭 링크·정션)이면 True. 복사하면 같은 파일이라 SameFileError 로 멈추고,
+    복사할 필요도 없다(이미 킷의 최신 파일이다)."""
+    if not same_dir(src, dst):
+        return False
+    print(f"건너뜀: {dst} 는 킷 폴더 {src} 를 가리키는 링크라 복사하지 않습니다(킷 파일을 그대로 씀)")
+    return True
+
+
 def copy_claude_skills(claude):
     for skill in SKILLS:
         dst = claude / "skills" / skill
+        if linked_to_kit(KIT / "skills" / skill, dst):
+            continue
         dst.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(KIT / "skills" / skill / "SKILL.md", dst / "SKILL.md")
         print(f"Installed: {dst}")
@@ -199,6 +210,8 @@ def same_dir(a, b):
 
 def copy_skill(dst):
     src = KIT / "skills" / SKILL
+    if linked_to_kit(src, dst):
+        return
     for path in sorted(src.rglob("*")):
         rel = path.relative_to(src)
         if not path.is_file() or path.name in SKIP_NAMES or "__pycache__" in rel.parts:

@@ -527,7 +527,13 @@ def _local_only_rules(claude: Path, src: Path) -> List[str]:
     block = _brain_block("\n".join(_claude_md_lines(claude)))
     if REGION_START in block:
         return []
-    return [ln.strip() for ln in block.splitlines() if RULE_LINE.match(ln) and ln.strip() not in source]
+    # 규칙 절('# 배운 규칙 (dream)' 부터 다음 '# ' 앞까지)만 본다. 그 뒤 내 절은 설치가 글자 그대로 남기므로, 거기 있는
+    # [Lnn] 모양 줄을 '빠진 규칙'으로 보여 주면 `sb rules add` 로 같은 줄을 한 번 더 넣게 된다
+    lines = block.splitlines()
+    start, end = _rules_region_span(lines)
+    if start < 0:
+        return []
+    return [ln.strip() for ln in lines[start:end + 1] if RULE_LINE.match(ln) and ln.strip() not in source]
 
 
 def _local_note(sb_home: Path, local: List[str]) -> str:
@@ -1028,8 +1034,13 @@ def main(argv=None) -> int:
     if "claude" in answers.agents:
         active = os.environ.get("CLAUDE_CONFIG_DIR")
         if active and not cs.same_dir(claude, active):
+            # 처음 준 옵션(--python 등)을 그대로 넣는다. 빼면 hook 이 기본 python 으로 다시 등록되고(macOS·Linux 에는 없을
+            # 때가 많다) Codex hook 명령도 바뀌어 신뢰를 다시 눌러야 한다
+            again = list(argv if argv is not None else sys.argv[1:]) + ["--claude-dir", active]
             print(f"주의: CLAUDE_CONFIG_DIR 이 {active} 라서 Claude Code 는 방금 설치한 {claude} 를 읽지 않습니다. "
-                  f'python tools/setup.py install --claude-dir "{active}" 로 다시 설치하세요.')
+                  "같은 옵션에 --claude-dir 만 바꿔 다시 설치하세요:" + chr(10)
+                  + f"  {cs.py_command(a.python)} tools/setup.py install {_rerun_args(again, 'posix')}" + chr(10)
+                  + f"  (PowerShell) {_ps_command(a.python)} tools/setup.py install {_rerun_args(again, 'powershell')}")
     if failures:
         print(f"\n설치는 끝났지만 {len(failures)}건이 실패했습니다(위 '{FAIL.strip()}' 줄). 고친 뒤 다시 실행하세요.")
         return 3

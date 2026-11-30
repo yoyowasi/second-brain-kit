@@ -154,6 +154,8 @@ def copy_codex_skills(home: Path) -> None:
     cs.copy_skill(base / cs.SKILL)
     for name, short in AGENT_SKILLS.items():
         dst = base / name
+        if cs.linked_to_kit(KIT / "skills" / name, dst):  # 킷을 가리키는 링크에 쓰면 킷 저장소 안에 파일이 생긴다
+            continue
         (dst / "agents").mkdir(parents=True, exist_ok=True)
         shutil.copyfile(KIT / "skills" / name / "SKILL.md", dst / "SKILL.md")
         # 바이트로 쓴다: 어느 OS 에서나 LF(write_text 의 newline 인자는 Python 3.10+ 라 3.9 에서 TypeError)

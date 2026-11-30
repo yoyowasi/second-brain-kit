@@ -1258,5 +1258,86 @@ class ExtraApplyTests(WizardBase):
         self.assertIn("DREAM_SYNC=1 python3 ~/.second-brain/hooks/brain-dream.py < /dev/null", readme)
 
 
+class LeftoverFixTests(WizardBase):
+    """최종 재검토 뒤 남은 작은 문제 F1~F3."""
+
+    def run_main(self, *args):
+        tools = {}
+        for name in ("codex", "claude"):  # 요약 도구가 있는지 보는 데만 쓰는 가짜 실행 파일
+            fake = self.home / "bin" / name
+            fake.parent.mkdir(exist_ok=True)
+            fake.write_text("x", encoding="utf-8")
+            tools[name] = str(fake)
+        argv = ["install", "--yes", "--home", str(self.home), "--claude-dir", str(self.claude),
+                "--codex-home", str(self.codex), *args]
+        out = io.StringIO()
+        with mock.patch.object(shutil, "which", lambda name, *a, **k: tools.get(name)), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+            code = wizard.main(argv)
+        return code, out.getvalue()
+
+    def directory_link(self, target, link):
+        link.parent.mkdir(parents=True, exist_ok=True)
+        if os.name == "nt":
+            import _winapi
+            _winapi.CreateJunction(str(target), str(link))  # 정션은 관리자 권한 없이 만들 수 있다
+        else:
+            link.symlink_to(target, target_is_directory=True)
+        # 임시 폴더를 지우기 전에 링크만 뗀다(링크를 따라가 대상 폴더를 지우지 않게). addCleanup 은 나중 것이 먼저 돈다
+        self.addCleanup(lambda: (os.rmdir(link) if os.name == "nt" else link.unlink()) if os.path.lexists(link) else None)
+
+    def test_user_section_rule_shaped_line_is_not_a_local_rule(self):
+        # F1. 두 번째 PC: 원본은 이미 있고 이 PC 의 CLAUDE.md 는 옛 형식이다. 규칙 절의 [L03] 은 '이 PC 에만 있던 규칙'이지만,
+        # 규칙 절 뒤 내 절의 [L77] 모양 줄은 설치가 그대로 남기는 내 줄이라 보여 주지 않는다(보여 주면 한 번 더 넣게 된다)
+        self.claude.mkdir()
+        self.make_vault()
+        md = self.claude / "CLAUDE.md"
+        head = ("<!-- brain:start -->\n# Second Brain\n- 안내\n\n# 배운 규칙 (dream)\n<!-- dream-last-id: 2 -->\n"
+                "- [L01] 첫 규칙\n- [L02] 둘째 규칙\n")
+        md.write_text(head + "<!-- brain:end -->\n", encoding="utf-8")
+        run_quiet(wizard.apply, self.detect(), self.answers(("claude",)), sys.executable)  # 첫 PC 가 원본을 만든다
+        md.write_text(head + "- [L03] 이 PC 에만 있는 규칙\n\n# 내 메모\n- [L77] 규칙 모양이어도 내 줄\n<!-- brain:end -->\n",
+                      encoding="utf-8")
+        d = self.detect()
+        self.assertIsNotNone(d.rules_file)
+        notes = [line for line in wizard.plan(d, self.answers(("claude",))) if "이 PC 에만" in line]
+        self.assertEqual(len(notes), 1, notes)
+        self.assertIn("[L03]", notes[0])
+        self.assertNotIn("[L77]", notes[0])
+
+    def test_claude_config_dir_hint_keeps_the_options_given(self):
+        # F2. CLAUDE_CONFIG_DIR 이 다른 폴더면 다시 설치하라는 안내에 처음 준 옵션(--python 등)이 그대로 들어간다
+        other = self.home / "other-claude"
+        with mock.patch.dict(os.environ, {"CLAUDE_CONFIG_DIR": str(other)}):
+            code, out = self.run_main("--agents", "claude", "--python", "python3")
+        self.assertEqual(code, 0, out)
+        hint = out[out.index("CLAUDE_CONFIG_DIR 이"):]
+        self.assertIn("python3 tools/setup.py install", hint)
+        self.assertIn("--python python3", hint)
+        self.assertIn("--claude-dir " + shlex.quote(str(other)), hint)
+        self.assertNotIn(shlex.quote(str(self.claude)), hint)  # 같은 옵션을 두 번 주면 뒤의 값이 이긴다
+        self.assertIn("(PowerShell) python3 tools/setup.py install", hint)
+
+    def test_skill_copies_linked_to_the_kit_are_skipped(self):
+        # F3. 스킬 사본 자리가 킷 폴더를 가리키는 링크(정션)면 같은 파일이라 복사가 SameFileError 로 멈췄다. 이제 건너뛴다.
+        # 킷 쪽에는 아무 파일도 생기지 않는다(Codex 의 agents/openai.yaml 을 킷 저장소 안에 쓰지 않는다)
+        kit = self.home / "kit"
+        for rel in ("second-brain/SKILL.md", "second-brain/scripts/sb.py", "inbox/SKILL.md", "init-project/SKILL.md"):
+            (kit / "skills" / rel).parent.mkdir(parents=True, exist_ok=True)
+            (kit / "skills" / rel).write_text(rel, encoding="utf-8")
+        before = sorted(p.relative_to(kit).as_posix() for p in kit.rglob("*"))
+        for name in ("second-brain", "inbox", "init-project"):
+            self.directory_link(kit / "skills" / name, self.claude / "skills" / name)
+            self.directory_link(kit / "skills" / name, self.home / ".agents" / "skills" / name)
+        with mock.patch.object(wizard.cs, "KIT", kit), mock.patch.object(wizard.cx, "KIT", kit):
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                wizard.cs.copy_skill(self.claude / "skills" / "second-brain")
+                wizard.cs.copy_claude_skills(self.claude)
+                wizard.cx.copy_codex_skills(self.home)
+        self.assertEqual(out.getvalue().count("건너뜀"), 6, out.getvalue())
+        self.assertEqual(sorted(p.relative_to(kit).as_posix() for p in kit.rglob("*")), before)
+
+
 if __name__ == "__main__":
     unittest.main()

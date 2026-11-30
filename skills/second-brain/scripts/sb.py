@@ -19,6 +19,9 @@
   python sb.py index [--quiet]               99_System/색인.md(폴더별 노트 목록·한 줄 요약)를 다시 만든다(바뀐 게 있을 때만 씀)
   python sb.py log <ingest|query|lint> <제목> [--source S] [--pages 노트...] [--note M]
                                              99_System/브레인 로그.md 끝에 작업 기록 한 건을 덧붙인다
+  python sb.py rules <path|list|add|sync|check|import>
+                                             AI 작업 규칙 원본(99_System/배운 규칙.md)과 config.json "agents" 에
+                                             든 에이전트의 지침 파일 사본(sb_rules.py)
 
 볼트 위치: 환경변수 SECOND_BRAIN > ~/.second-brain/config.json의 "vault" 순서로 찾는다.
 config.json 선택 키: folders(종류별 폴더), exclude(열지 않을 폴더, 볼트 또는 Obsidian 루트 기준),
@@ -36,6 +39,9 @@ import shutil
 import stat
 import sys
 from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import sb_rules  # noqa: E402
 
 for stream in (sys.stdout, sys.stderr):
     stream.reconfigure(encoding="utf-8")
@@ -93,10 +99,10 @@ BUILTIN = {
     "Repo": '---\ntype: repo\narea:\ntags: []\ncreated: <% tp.date.now("YYYY-MM-DDTHH:mm") %>\n---\n'
             "# <% tp.file.title %>\n\n> \n\n## 개요\n\n## 위치\n\n## 스택\n\n## 기능\n\n## 구조와 흐름\n\n"
             "## 현재 상태\n\n## 주요 결정\n\n## 다음 할 일\n\n## 관련\n",
-    # 점검 결과("세컨드 브레인 점검"이 만든다). 처리는 /inbox 에서만, 무인 루틴은 건드리지 않는다.
+    # 점검 결과("세컨드 브레인 점검"이 만든다). 처리는 /inbox(Codex 는 $inbox)에서만, 무인 루틴은 건드리지 않는다.
     "Check": '---\ntype: check\ntags: []\ncreated: <% tp.date.now("YYYY-MM-DDTHH:mm") %>\n---\n'
              "# <% tp.file.title %>\n\n"
-             "> 🤖 세컨드 브레인 점검에서 사용자 결정이 필요한 항목이다. `/inbox`에서 하나씩 정한다. "
+             "> 🤖 세컨드 브레인 점검에서 사용자 결정이 필요한 항목이다. `/inbox`(Codex는 `$inbox`)에서 하나씩 정한다. "
              "정한 항목은 `- [x]`로 바꾸고 줄 끝에 `→ 결정: 내용 (YYYY-MM-DD)`를 단다. "
              "`추천대로: A2, A4`처럼 ID를 나열하면 적힌 추천을 그대로 결정으로 받는다. 무인 루틴은 이 파일을 처리하지 않는다.\n\n"
              "## 결정 대기\n\n## 웹으로 채울 빈칸\n\n## 처리 결과\n",
@@ -945,6 +951,164 @@ def cmd_log(a):
     print(f"logged: {entry[0]}")
 
 
+# ---- sb rules: 배운 규칙 원본(99_System/배운 규칙.md)과 에이전트별 사본 ----
+
+def _rules_vault():
+    """볼트 폴더 또는 None. resolve_vault 의 sys.exit 메시지가 새지 않게 막는다."""
+    try:
+        return resolve_vault()
+    except SystemExit:
+        return None
+
+
+def _rules_source(vault):
+    return vault / "99_System" / "배운 규칙.md"
+
+
+def _rules_agents():
+    agents = CFG.get("agents")
+    if not isinstance(agents, list) or not agents:
+        agents = ["claude"]
+    claude = codex = None
+    if "claude" in agents:
+        claude = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    if "codex" in agents:
+        codex = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex").expanduser()
+    return claude, codex
+
+
+def _rules_load(path):
+    try:
+        return sb_rules.parse(path.read_text(encoding="utf-8-sig"))
+    except sb_rules.RulesError as e:
+        print(f"배운 규칙 원본 오류({path}): {e}", file=sys.stderr)
+        sys.exit(2)
+
+
+def _rules_sync(book):
+    """사본을 원본대로 맞추고 [brain] 한 줄을 낸다(바뀐 게 있을 때만). 바뀐 파일 목록을 돌려준다."""
+    claude, codex = _rules_agents()
+    backup = HOME_DIR / "state" / "rules-backup"
+    stamp = now().strftime("%Y%m%d-%H%M%S")
+    changed = sb_rules.sync(book, claude, codex, backup, stamp)
+    if changed:
+        print(f"[brain] 규칙 사본을 원본대로 맞춤: {', '.join(p.name for p in changed)} (백업 {backup})")
+    return changed
+
+
+def cmd_rules(a):
+    try:
+        _rules_run(a)
+    except sb_rules.CopyIOError as e:
+        print(f"[brain] 규칙 사본 확인 실패: {e}", file=sys.stderr)
+        sys.exit(2)
+    except sb_rules.RulesError as e:
+        print(f"규칙 사본 오류: {e}", file=sys.stderr)
+        sys.exit(2)
+    except (OSError, UnicodeDecodeError) as e:
+        name = getattr(e, "filename", None) or "배운 규칙"
+        print(f"[brain] 규칙 사본 확인 실패: {name}: {getattr(e, 'strerror', None) or e}", file=sys.stderr)
+        sys.exit(2)
+
+
+def _rules_run(a):
+    action = a.rules_cmd
+    quiet = getattr(a, "quiet", False)
+    vault = _rules_vault()
+    if vault is None:
+        if action == "check" and quiet:
+            return
+        sys.exit("볼트가 설정되지 않았거나 없습니다. `sb setup <폴더>` 또는 환경변수 SECOND_BRAIN 을 확인하세요.")
+    src = _rules_source(vault)
+    if action == "path":
+        print(src)
+        return
+    if action == "import":
+        return _rules_import(a, src)
+    if not src.is_file():
+        if action == "list":
+            print(f"원본 없음: {src}", file=sys.stderr)
+            sys.exit(3)
+        if action == "check" and quiet:
+            return
+        sys.exit(f"배운 규칙 원본이 없습니다: {src}\n  `sb rules import` 로 원본을 먼저 만든다(옛 규칙이 있으면 옮기고, "
+                 "없으면 빈 원본). 같은 볼트를 쓰는 다른 PC 가 이미 만들었으면 볼트 동기화가 끝난 뒤에 한다")
+    book = _rules_load(src)
+    if action == "list":
+        for r in book.rules:
+            label = f"[프로젝트 {r.label or r.key}] " if a.plain and r.scope == "project" else ""
+            print(f"- [{r.id}] {label}{r.text}")
+    elif action == "sync":
+        if not _rules_sync(book):
+            print("[brain] 규칙 사본이 이미 원본과 같음")
+    elif action == "check":
+        claude, codex = _rules_agents()
+        lines = sb_rules.check(book, claude, codex)
+        diffs = [x for x in lines if sb_rules.is_diff(x)]
+        if a.fix:
+            _rules_sync(book)
+        for x in lines:
+            if sb_rules.is_warning(x) or (not quiet and (sb_rules.is_note(x) or (not a.fix and sb_rules.is_diff(x)))):
+                print(x)
+        if diffs and not a.fix:
+            sys.exit(1)
+    elif action == "add":
+        _rules_add(a, book, src)
+
+
+def _rules_add(a, book, src):
+    for value in (a.rule, a.why, a.how, a.origin):
+        if value and SECRET.search(value):
+            sys.exit("비밀정보처럼 보이는 문구는 규칙으로 남기지 않습니다.")
+    origin = a.origin or "기억해 " + now().strftime("%Y-%m-%d")
+    if a.key:  # key 는 ~/.claude/projects 의 폴더 이름이다. 경로면 원본에 쓰기 전에 멈춘다(어느 에이전트를 설치했든)
+        try:
+            sb_rules._safe_name(a.key, "key")
+        except sb_rules.RulesError as e:
+            sys.exit(f"규칙을 추가하지 못했습니다: {e}\n  key 는 경로가 아니라 ~/.claude/projects 아래 폴더 이름이다"
+                     r"(경로의 영문·숫자가 아닌 글자를 모두 - 로: C:\work\shop-web → C--work-shop-web)")
+    try:
+        rule = sb_rules.add(book, a.scope, a.rule, key=a.key or "", label=(a.label or a.key or ""),
+                            why=a.why or "", how=a.how or "", origin=origin)
+    except sb_rules.RulesError as e:
+        sys.exit(f"규칙을 추가하지 못했습니다: {e}")
+    sb_rules._atomic_write(src, sb_rules.render(book))
+    print(f"추가: [{rule.id}] {rule.text}")
+    try:
+        _rules_sync(book)
+    except sb_rules.RulesError as e:
+        print(f"원본에는 썼지만 사본을 맞추지 못했습니다: {e}", file=sys.stderr)
+        sys.exit(1)
+
+
+def _rules_import(a, src):
+    if src.exists():
+        sys.exit(f"배운 규칙 원본이 이미 있어 가져오지 않습니다: {src}")
+    claude = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
+    md = claude / "CLAUDE.md"
+    claude_md = md.read_text(encoding="utf-8-sig") if md.is_file() else ""
+    memories = []
+    marker = re.compile(r"(?m)^source:[ \t]*dream[ \t]*\r?$")
+    projects = claude / "projects"
+    for f in sorted(projects.glob("*/memory/*.md")) if projects.is_dir() else []:
+        if f.name == "MEMORY.md":
+            continue
+        try:
+            text = f.read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if marker.search(text[:1500]):
+            memories.append((f.parent.parent.name, f.name, text))
+    today = now().strftime("%Y-%m-%d")
+    book = sb_rules.import_legacy(claude_md, memories, {}, today)
+    book.created = now().strftime("%Y-%m-%dT%H:%M")
+    src.parent.mkdir(parents=True, exist_ok=True)
+    sb_rules._atomic_write(src, sb_rules.render(book))
+    g = sum(1 for r in book.rules if r.scope == "global")
+    print(f"가져옴: 전역 {g}개, 프로젝트 {len(book.rules) - g}개 -> {src}")
+    print("사본은 `sb rules sync` 로 맞춥니다.")
+
+
 def main():
     ap = argparse.ArgumentParser(description="세컨드 브레인 볼트 보조 도구")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -962,6 +1126,13 @@ def main():
     s = sub.add_parser("index"); s.add_argument("--quiet", action="store_true"); s.set_defaults(fn=cmd_index)
     s = sub.add_parser("log"); s.add_argument("kind"); s.add_argument("title")
     s.add_argument("--source"); s.add_argument("--pages", nargs="*"); s.add_argument("--note"); s.set_defaults(fn=cmd_log)
+    s = sub.add_parser("rules"); rs = s.add_subparsers(dest="rules_cmd", required=True); s.set_defaults(fn=cmd_rules)
+    rs.add_parser("path"); rs.add_parser("sync"); rs.add_parser("import")
+    r = rs.add_parser("list"); r.add_argument("--plain", action="store_true")
+    r = rs.add_parser("check"); r.add_argument("--fix", action="store_true"); r.add_argument("--quiet", action="store_true")
+    r = rs.add_parser("add"); r.add_argument("--scope", choices=["global", "project"], required=True)
+    r.add_argument("--key"); r.add_argument("--label"); r.add_argument("--why"); r.add_argument("--how")
+    r.add_argument("--origin"); r.add_argument("rule")
     a = ap.parse_args()
     a.fn(a)
 

@@ -30,13 +30,14 @@
 | 예) `~/code/shop-web` | `[[쇼핑몰 리뉴얼]]` |
 | 맞는 프로젝트가 없음 | 일일 노트에만 쓰고, 프로젝트를 만들지 묻는다 |
 
-## 저장소 노트 (`/init-project`, Claude Code)
+## 저장소 노트 (Claude Code `/init-project`, Codex `$init-project`)
 - 회사 프로젝트 폴더: 예) `~/work` — 그 아래 저장소 노트는 `area: "[[업무]]"`, 그 밖(개인 저장소)은 `area: "[[학습]]"`
 
-## Claude Code hook (설치했을 때)
-- 세션 일지·dream에서 뺄 작업 폴더는 `config.json`의 `journal_exclude`에 경로 조각으로 적는다(Codex 세션에도 적용). 예) 개인 문서 폴더
+## 자동 기록 hook (설치했을 때)
+- 세션 일지·dream에서 뺄 작업 폴더는 `config.json`의 `journal_exclude`에 경로 조각으로 적는다(Claude Code·Codex 세션 모두). 예) 개인 문서 폴더
 - 세션 일지·dream 제안도 볼트 노트라 볼트 백업(git 등)에 함께 올라간다. 올리고 싶지 않은 폴더의 세션은 위 목록에 넣는다.
-- Codex 세션도 기본으로 일지에 들어간다(`- HH:MM [codex·폴더] 요약`, 다음 Claude Code 세션을 시작할 때 붙는다). 빼려면 `config.json`에 `"journal_sources": ["claude"]`를 적는다. dream 제안은 Claude Code 대화만 본다.
+- 일지·dream에 넣을 대화는 설치할 때 고른다(기본: 설치한 에이전트 전부. `config.json`의 `journal_sources`·`dream_sources`). Claude Code만 설치하면 Codex 세션은 일지에 들어가지 않는다. Codex 세션은 `- HH:MM [codex·폴더] 요약`으로, 다음 세션을 시작할 때 붙는다.
+- AI 작업 규칙의 원본은 볼트 `99_System/배운 규칙.md`다. "기억해"로 준 작업 규칙과 `/inbox`(`$inbox`)에서 승인한 dream 제안이 여기에 들어가고, 에이전트 지침 파일에는 사본이 들어간다.
 
 ## 검증 범위 라벨
 - 예) `코드(정적: type-check)`, `API`, `DB(dev|운영)`, `브라우저(dev, 날짜)`, `운영`

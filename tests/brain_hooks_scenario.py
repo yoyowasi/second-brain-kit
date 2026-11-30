@@ -130,7 +130,7 @@ check("A2 09:05 [shop-web] 줄(worktree→저장소 이름, 기본 UTC+9 시각)
 check("A3 비밀정보 가림·[[ ]] 제거·따옴표/목록기호 제거", "[비밀정보 제거됨]" in text and "[[링크" not in text and '- 09:05 [shop-web] "' not in text)
 check("A4 H1 = 파일 이름, 날짜 링크", "# 2026-10-16 세션" in text and "[[2026-10-16]]" in text)
 check("A4b 새 일지 머리말: Claude Code·Codex 가 언제 남기는지", "← [[2026-10-16]] · 세션 일지 hook 이 남기는 자동 일지다"
-      "(Claude Code 는 세션이 끝날 때, Codex 는 다음 Claude Code 세션을 시작할 때 한 줄씩). 손으로 고치지 않는다.\n" in text)
+      "(Claude Code 는 세션이 끝날 때, Codex 는 30분 넘게 조용해진 뒤 다음 세션을 시작할 때 한 줄씩). 손으로 고치지 않는다.\n" in text)
 OLD_HEAD = "← [[2026-10-01]] · Claude Code 세션이 끝날 때 hook 이 한 줄씩 남기는 자동 일지다. 손으로 고치지 않는다."
 old_jp = bc.journal_path(v, "2026-10-01")
 old_jp.write_text(f"---\ntype: journal\ntags: []\ncreated: 2026-10-01T09:00\n---\n# 2026-10-01 세션\n\n{OLD_HEAD}\n\n"
@@ -458,7 +458,7 @@ check("F8b 근거 인용 따옴표·숫자로 시작하는 문장 보존", '"확
 out = subprocess.run([sys.executable, str(HOOKS / "brain-lint-reminder.py")], input=b"{}", capture_output=True,
                      env=dict(os.environ)).stdout.decode("utf-8")
 check("F9 알림: dream 제안 대기", "dream 규칙 제안이 2건" in out, out[:100])
-check("F9b 점검 결과가 없으면 결정 대기 알림 없음", "점검 결과 결정 대기" not in out and "/inbox 로 먼저" not in out)
+check("F9b 점검 결과가 없으면 결정 대기 알림 없음", "점검 결과 결정 대기" not in out and "로 먼저 처리하라고" not in out)
 
 # F10. 점검 결과(type: check)의 '결정 대기' 미처리 항목 알림(다른 절의 체크박스는 세지 않음)
 (v / "00_Inbox" / "2026-10-19 점검 결과.md").write_text(
@@ -471,7 +471,7 @@ out = subprocess.run([sys.executable, str(HOOKS / "brain-lint-reminder.py")], in
                      env=dict(os.environ)).stdout.decode("utf-8")
 check("F10 알림: 점검 결과 결정 대기 2건(결정 대기 절만 셈, → 보류 항목은 뺌)", "점검 결과 결정 대기가 2건" in out, out[:160])
 # F11. 7일 점검 권유(이 볼트는 lint 기록이 없다)에 앞선 점검 결과를 먼저 처리하라는 안내가 붙는다
-check("F11 7일 점검 권유에 앞선 결과 먼저 처리 안내", "점검(lint)을 한 번도 하지 않았다" in out and "결정 대기 2건을 /inbox 로 먼저" in out)
+check("F11 7일 점검 권유에 앞선 결과 먼저 처리 안내", "점검(lint)을 한 번도 하지 않았다" in out and "결정 대기 2건을 /inbox(Codex 는 $inbox)로 먼저" in out)
 out = subprocess.run([sys.executable, str(HOOKS / "brain-lint-reminder.py")], input=b"{}", capture_output=True,
                      env=dict(os.environ)).stdout.decode("utf-8")
 check("F11b 같은 날 두 번째 세션은 다시 알리지 않음", "점검 결과 결정 대기" not in out and "점검(lint)" not in out, out[:160])
@@ -987,6 +987,158 @@ check("Z2 따라잡기 자체가 터져도 대기열·색인은 계속", bc.load
       and sb_calls == [("index", "--quiet")] and "따라잡기 오류: RuntimeError" in (T / "logs" / "brain-dream.log").read_text(encoding="utf-8"))
 dream.catchup, bc.run_sb, bc.PROJECTS = real_catchup, real_sb, saved_projects
 
+# YD. dream 두 에이전트: Claude + Codex 대화를 함께 보고, 현재 규칙은 원본(sb rules list)에서 온다
+YD_projects, YD_md, YD_sb, YD_cfg = bc.PROJECTS, bc.GLOBAL_MD.read_text(encoding="utf-8"), bc.SB_CANDIDATES, dict(bc.CFG)
+bc.PROJECTS = T / "projectsYD"
+YP = bc.PROJECTS / slug(WORK)
+YP.mkdir(parents=True)
+(YP / f"{uuid.uuid4()}.jsonl").write_text("\n".join([
+    line("assistant", "buildQuery 를 고쳤습니다. " + "설명 " * 20, _recent(90), cwd=WORK),
+    line("user", "CLAUDEUSER 다음부터 요약은 결론부터 써줘", _recent(80), cwd=WORK)]) + "\n", encoding="utf-8")
+YC, YE = "019a0000-0000-7000-8000-0000000yd001", "019a0000-0000-7000-8000-0000000yd002"
+for tid, src, said in ((YC, "vscode", "CODEXUSER 다음부터 테스트도 같이 돌려줘"), (YE, "exec", "EXECTEXT 킷이 돌린 요약 요청")):
+    rp = CX / "sessions" / "2026" / "10" / "17" / f"rollout-yd-{tid}.jsonl"
+    rp.write_text("\n".join([cx("session_meta", {"id": tid, "cwd": WORK, "source": src}),
+                            cmsg("assistant", "sumTotal 을 고쳤습니다. CODEXANSWER", _recent(100)),
+                            cmsg("user", said, _recent(75))]) + "\n", encoding="utf-8")
+    con = sqlite3.connect(str(CX / "state_5.sqlite"))
+    con.execute("INSERT INTO threads VALUES (?,?,?,?,?,?,?,?,?,?,?)", trow(tid, src, WORK, 0.5, path=rp))
+    con.commit()
+    con.close()
+yd_prompts = []
+bc.ask_model = lambda system, prompt, **k: (yd_prompts.append((system, prompt)), '{"proposals":[]}')[1]
+
+
+def yd_daily():
+    yd_prompts.clear()
+    bc.save_state("dream", {"last_run_utc": time.time() - 86400})
+    dream.daily(v)
+    return yd_prompts[0][1] if yd_prompts else ""
+
+
+bc.CFG["agents"] = ["claude", "codex"]
+yd_rows, yd_labels, _ = dream.collect(time.time() - 86400)
+yd_p = yd_daily()
+yd_head = re.findall(r"^### \S+ \S+ \[shop-web\]( \(Codex\))?$", yd_p, re.M)
+check("YD1 Claude 말과 Codex 말이 같은 프롬프트에, Codex 머리는 (Codex), 라벨·메모리 키는 같음",
+      "CLAUDEUSER" in yd_p and "CODEXUSER" in yd_p and sorted(yd_head) == ["", " (Codex)"] and "CODEXANSWER" in yd_p
+      and yd_labels == {"shop-web": {slug(WORK)}} and {r[3] for r in yd_rows if r[3].startswith("codex:")} == {f"codex:{YC}"},
+      (yd_head, yd_labels, [r[3] for r in yd_rows]))
+check("YD1b DREAM_SYSTEM 이 Claude·Codex 를 모두 말함", "Claude·Codex" in dream.DREAM_SYSTEM and "앞 Claude 답" not in dream.DREAM_SYSTEM
+      and "Claude 를 교정" not in dream.DREAM_SYSTEM and "(Codex)" in dream.DREAM_SYSTEM)
+check("YD4 exec source 스레드(킷 자신의 실행)는 발췌에 없음", "EXECTEXT" not in yd_p and not any(YE in r[3] for r in yd_rows))
+bc.CFG["dream_sources"] = ["claude"]
+yd_only = yd_daily()
+check("YD2 dream_sources [claude] 면 Codex 말 없음", "CLAUDEUSER" in yd_only and "CODEXUSER" not in yd_only and "(Codex)" not in yd_only)
+bc.CFG["dream_sources"] = ["codex"]
+yd_cx = yd_daily()
+check("YD2b dream_sources [codex] 면 Claude 말 없음", "CODEXUSER" in yd_cx and "CLAUDEUSER" not in yd_cx)
+bc.CFG.pop("dream_sources")
+
+# 원본(99_System/배운 규칙.md)과 진짜 sb.py 로 current_rules·dream_rules 확인
+bc.SB_CANDIDATES = (SB,)
+YG = "<!-- brain:start -->\n<!-- brain:rules:start -->\n- [L25] REGIONCOPY\n<!-- brain:rules:end -->\n<!-- brain:end -->\n"
+bc.GLOBAL_MD.write_text("# 공통\nCLAUDEOWN 내가 직접 쓴 Claude 줄\n" + YG, encoding="utf-8")
+(CX / "AGENTS.md").write_text("# 공통\nCODEXOWN 내가 직접 쓴 Codex 줄\n" + YG, encoding="utf-8")
+(CX / "AGENTS.override.md").write_text("", encoding="utf-8")
+yd_fallback = dream.current_rules()
+(T / "vault" / "99_System" / "배운 규칙.md").write_text(
+    "---\ntype: system\ntags: []\ncreated: 2026-11-26T00:00\n---\n# 배운 규칙 (dream)\n<!-- dream-last-id: 29 -->\n"
+    "<!-- dream-last-pid: 2 -->\n\n## 전역\n- [L25] 원본에만 있는 규칙 ORIGONLY\n- [L26] 둘째 규칙\n- [L27] 셋째 규칙\n"
+    "- [L28] 넷째 규칙\n\n## 프로젝트 shop-web\n<!-- key: " + slug(WORK) + " -->\n- [P01] 장바구니 합계는 세금 전에 계산한다\n",
+    encoding="utf-8")
+yd_rules_text = dream.current_rules()
+yd_p3 = yd_daily()
+check("YD3 원본이 있으면 <현재 규칙>에 원본 규칙, 구역 밖 사용자 줄(Claude·Codex), 구역 안 사본은 빠짐",
+      "- [L25] 원본에만 있는 규칙 ORIGONLY" in yd_p3 and "CLAUDEOWN" in yd_p3 and "CODEXOWN" in yd_p3
+      and "REGIONCOPY" not in yd_rules_text and "CLAUDE.md (구역 밖)" in yd_rules_text and "AGENTS.md (구역 밖)" in yd_rules_text,
+      yd_rules_text[:300])
+check("YD3b 원본이 아직 없으면 지금처럼 CLAUDE.md 전체", "REGIONCOPY" in yd_fallback and "CLAUDEOWN" in yd_fallback and "ORIGONLY" not in yd_fallback
+      and "CODEXOWN" not in yd_fallback, yd_fallback[:200])
+(CX / "AGENTS.override.md").write_text("OVERRIDEOWN 우선 지침\n", encoding="utf-8")
+yd_ov = dream.current_rules()
+check("YD3c AGENTS.override.md 가 비어 있지 않으면 AGENTS.md 대신 씀", "OVERRIDEOWN" in yd_ov and "CODEXOWN" not in yd_ov, yd_ov[-200:])
+(CX / "AGENTS.override.md").unlink()
+bc.save_state("dream", {"last_tidy_date": "2000-01-01"})
+yd_prompts.clear()
+dream.weekly(v)
+yd_w = yd_prompts[0][1] if yd_prompts else ""
+check("YD5 weekly 가 원본의 [Pnn] 을 [프로젝트 <label>] 로 넘김",
+      "[P01] [프로젝트 shop-web] 장바구니 합계는 세금 전에 계산한다" in yd_w and "[L25]" in yd_w, yd_w[:300])
+(T / "vault" / "99_System" / "배운 규칙.md").unlink()
+bc.GLOBAL_MD.write_text(YD_md, encoding="utf-8")
+(CX / "AGENTS.md").unlink()
+con = sqlite3.connect(str(CX / "state_5.sqlite"))
+con.execute("DELETE FROM threads WHERE id IN (?, ?)", (YC, YE))
+con.commit()
+con.close()
+for tid in (YC, YE):
+    (CX / "sessions" / "2026" / "10" / "17" / f"rollout-yd-{tid}.jsonl").unlink()
+bc.PROJECTS, bc.SB_CANDIDATES, bc.ask_model = YD_projects, YD_sb, fake
+bc.CFG.clear()
+bc.CFG.update(YD_cfg)
+
+# RC. 규칙 사본(기존 R 절과 이름이 겹치지 않게 RC): lint-reminder 가 세션 시작 때 `sb rules check --fix --quiet` 를 돌린다
+RC = T / "rc"
+RC_CLAUDE, RC_HOME = RC / "claude", RC / "home"
+shutil.copytree(SB.parent, RC_CLAUDE / "skills" / "second-brain" / "scripts", ignore=shutil.ignore_patterns("__pycache__"))
+RC_HOME.mkdir(parents=True)
+RC_MD = RC_CLAUDE / "CLAUDE.md"
+RC_SRC = T / "vault" / "99_System" / "배운 규칙.md"
+RC_SRC.write_text(
+    "---\ntype: system\ntags: []\ncreated: 2026-11-26T00:00\n---\n# 배운 규칙 (dream)\n<!-- dream-last-id: 26 -->\n"
+    "<!-- dream-last-pid: 0 -->\n\n## 전역\n- [L25] 원본에만 있는 규칙 ORIGONLY\n- [L26] 둘째 규칙\n", encoding="utf-8")
+RC_REGION = "<!-- brain:start -->\n<!-- brain:rules:start -->\n- [L25] HANDEDIT\n<!-- brain:rules:end -->\n<!-- brain:end -->\n"
+RC_MD.write_text("# 공통\nRCOWN 내가 직접 쓴 줄\n" + RC_REGION, encoding="utf-8")
+RC_ENV = dict(os.environ, CLAUDE_CONFIG_DIR=str(RC_CLAUDE), SECOND_BRAIN_HOME=str(RC_HOME))
+
+
+def rc_run(env):
+    r = subprocess.run([sys.executable, str(HOOKS / "brain-lint-reminder.py")], input=b"{}", capture_output=True, env=env)
+    return r.returncode, r.stdout.decode("utf-8"), r.stderr.decode("utf-8")
+
+
+rc_code, rc1, rc_err = rc_run(RC_ENV)
+rc_text = RC_MD.read_text(encoding="utf-8")
+rc_backups = [p for p in (RC_HOME / "state" / "rules-backup").rglob("*") if p.is_file()]
+check("RC1 사본 구역을 손으로 바꾸면 원본대로 맞추고 알림, 구역 밖 줄은 그대로, 백업 있음",
+      "[brain] 규칙 사본을 원본대로 맞춤" in rc1 and "ORIGONLY" in rc_text and "HANDEDIT" not in rc_text and "RCOWN" in rc_text
+      and rc_backups and rc_code == 0, (rc1[:200], rc_text[:200], rc_err[:200]))
+rc_code, rc2, _ = rc_run(RC_ENV)
+check("RC2 같은 상태로 다시 실행하면 그 줄 없음", "규칙 사본을 원본대로" not in rc2 and rc_code == 0, rc2[:200])
+
+rc_code, rc3, rc_err = rc_run({k: w for k, w in dict(RC_ENV, SECOND_BRAIN_HOME=str(RC / "new-home")).items()
+                               if k not in ("BRAIN_DIR", "SECOND_BRAIN")})
+check("RC3 볼트 설정이 없으면 규칙 관련 줄 없음, 종료 코드 0, 트레이스백 없음",
+      "규칙" not in rc3 and rc_code == 0 and "Traceback" not in rc_err, (rc3[:200], rc_err[:200]))
+
+RC_BROKEN = "# 공통\n<!-- brain:start -->\n<!-- brain:rules:start -->\n- [L25] 끝 표시 없음\n<!-- brain:end -->\n"
+RC_MD.write_text(RC_BROKEN, encoding="utf-8")
+rc4_home = RC / "home4"
+rc4_home.mkdir()
+rc4_env = dict(RC_ENV, SECOND_BRAIN_HOME=str(rc4_home))
+rc_code, rc4a, _ = rc_run(rc4_env)
+rc4a_lines = [ln for ln in rc4a.splitlines() if "CLAUDE.md" in ln]
+rc_code2, rc4b, _ = rc_run(rc4_env)
+check("RC4 구역 표시가 깨지면 파일 이름을 적은 [brain] 한 줄, 같은 날 두 번째는 조용함",
+      len(rc4a_lines) == 1 and rc4a_lines[0].startswith("[brain] ") and "CLAUDE.md" not in rc4b and rc_code == 0 and rc_code2 == 0
+      and RC_MD.read_text(encoding="utf-8") == RC_BROKEN,(rc4a_lines, rc4b.splitlines()[-3:], rc_code, rc_code2))
+
+rc5_home = RC / "home5"
+(rc5_home / "state").mkdir(parents=True)
+(rc5_home / "config.json").write_text('{"model_backend": "codex"}', encoding="utf-8")
+(rc5_home / "state" / "auth.json").write_text('{"failed_at": "2026-11-20T09:00", "message": "x"}', encoding="utf-8")
+rc_code, rc5, _ = rc_run(dict(RC_ENV, SECOND_BRAIN_HOME=str(rc5_home)))
+check("RC5 codex 백엔드의 로그인 안내는 codex login, claude auth login 은 없음",
+      "codex login" in rc5 and "claude auth login" not in rc5 and "claude CLI" not in rc5 and rc_code == 0, rc5[:300])
+(rc5_home / "state" / "auth.json").unlink()
+rc5_q = rc5_home / "state" / "queue"
+rc5_q.mkdir()
+(rc5_q / "old.json").write_text(json.dumps({"session_id": "old", "queued_at": "2026-11-01T09:00:00+09:00", "tries": 0}), encoding="utf-8")
+rc_code, rc5b, _ = rc_run(dict(RC_ENV, SECOND_BRAIN_HOME=str(rc5_home)))
+check("RC5b 멈춘 대기열 안내의 로그 경로는 실제 로그 폴더", str(T / "logs" / "brain-journal.log") in rc5b and "~/.claude/hooks" not in rc5b, rc5b[:300])
+RC_SRC.unlink()
+
 # K. 따라잡기: 수정 시각만 바뀐 오래된 대화(마지막 말이 7일 넘음)는 소급하지 않는다. SessionEnd 항목은 그대로 남긴다
 old_ts = (_dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(days=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
 kp = T / "proj-old" / f"{uuid.uuid4()}.jsonl"
@@ -1212,6 +1364,243 @@ except OSError:
     stopped = True
 del bc.open
 check("R7c 새 파일 쓰기가 실패하면 조각을 남기지 않음", stopped and not failing.exists())
+
+# M. 모델 백엔드: sb.py 위치 후보·codex 실행 파일·codex exec 요약 호출(가짜 codex 래퍼)
+spec_m = importlib.util.spec_from_file_location("bc_model", HOOKS / "brain_common.py")
+m = importlib.util.module_from_spec(spec_m)
+spec_m.loader.exec_module(m)
+m.CFG.clear()
+which_saved = shutil.which
+MT = T / "model"
+MT.mkdir()
+
+# M1. sb_script(): Claude 경로가 없으면 .agents 경로
+sb_claude, sb_agents = MT / "c" / "sb.py", MT / "a" / "sb.py"
+sb_agents.parent.mkdir(parents=True)
+sb_agents.write_text("print('x')\n", encoding="utf-8")
+m.SB_CANDIDATES = (sb_claude, sb_agents)
+pick_agents = m.sb_script()
+sb_claude.parent.mkdir(parents=True)
+sb_claude.write_text("print('x')\n", encoding="utf-8")
+pick_claude = m.sb_script()
+m.SB_CANDIDATES = (MT / "none1" / "sb.py", MT / "none2" / "sb.py")
+check("M1 sb_script: Claude 경로 우선, 없으면 .agents 경로, 둘 다 없으면 None",
+      pick_agents == sb_agents and pick_claude == sb_claude and m.sb_script() is None and m.sb_run("x") is None,
+      (pick_agents, pick_claude))
+
+# M1b. agents()·dream_source_on()
+m.CFG.clear()
+d_default = (m.agents(), m.dream_source_on("claude"), m.dream_source_on("codex"))
+m.CFG.update(agents=["claude", "codex"])
+d_agents = (m.dream_source_on("codex"),)
+m.CFG.update(dream_sources=["claude"])
+d_src = (m.dream_source_on("claude"), m.dream_source_on("codex"))
+m.CFG.update(dream_sources="codex")
+d_bad = (m.dream_source_on("claude"), m.dream_source_on("codex"))
+m.CFG.clear()
+check("M1b agents 기본 [claude], dream_sources 기본은 agents, 목록이 아니면 agents",
+      d_default == (["claude"], True, False) and d_agents == (True,) and d_src == (True, False) and d_bad == (True, True),
+      (d_default, d_agents, d_src, d_bad))
+
+# M2. codex_exe(): CFG > PATH > LOCALAPPDATA 의 가장 최근 버전
+la = MT / "localapp"
+exes = {}
+for i, ver in enumerate(("1.0.0", "2.0.0")):
+    p = la / "OpenAI" / "Codex" / "bin" / ver / "codex.exe"
+    p.parent.mkdir(parents=True)
+    p.write_text("", encoding="utf-8")
+    os.utime(p, (1_700_000_000 + i * 1000, 1_700_000_000 + i * 1000))
+    exes[ver] = p
+cfg_exe = MT / "cfg-codex.exe"
+cfg_exe.write_text("", encoding="utf-8")
+path_exe = MT / "path-codex"
+path_exe.write_text("", encoding="utf-8")
+la_saved = os.environ.get("LOCALAPPDATA")
+os.environ["LOCALAPPDATA"] = str(la)
+shutil.which = lambda name, *a, **k: str(path_exe) if name == "codex" else None
+m.CFG.clear()
+e_path = m.codex_exe()
+m.CFG["codex_exe"] = str(cfg_exe)
+e_cfg = m.codex_exe()
+m.CFG["codex_exe"] = str(MT / "missing.exe")
+e_badcfg = m.codex_exe()
+shutil.which = lambda name, *a, **k: None
+m.CFG.clear()
+e_la = m.codex_exe()
+if la_saved is None:
+    os.environ.pop("LOCALAPPDATA", None)
+else:
+    os.environ["LOCALAPPDATA"] = la_saved
+shutil.which = which_saved
+want_la = str(exes["2.0.0"]) if WIN else None
+check("M2 codex_exe: 설정 > PATH > (Windows) LOCALAPPDATA 최근 버전",
+      e_cfg == str(cfg_exe) and e_path == str(path_exe) and e_badcfg == str(path_exe) and e_la == want_la,
+      (e_cfg, e_path, e_badcfg, e_la))
+
+# M3·M4. 가짜 codex: -o 파일에 stdin 앞 20자를 쓰고 인자·환경을 기록한다
+fake_py = MT / "fake_codex.py"
+codex_log = MT / "codex.log"
+fake_py.write_text(r'''import os, sys
+args = sys.argv[1:]
+with open(os.environ["FAKE_CODEX_LOG"], "a", encoding="utf-8") as f:
+    f.write(repr(args) + "\nBRAIN_JOURNAL=" + str(os.environ.get("BRAIN_JOURNAL")) + "\ncwd=" + os.getcwd() + "\n")
+data = sys.stdin.read()
+if os.environ.get("FAKE_CODEX_MODE") == "auth":
+    sys.stderr.write("Not logged in\n")
+    sys.exit(1)
+if os.environ.get("FAKE_CODEX_MODE") == "empty":
+    sys.exit(0)
+if os.environ.get("FAKE_CODEX_MODE") == "echo":
+    sys.stderr.write("user: author 14015 auth token 얘기 " + "x" * 600 + "\n")
+    sys.stderr.write("error: model not found\n")
+    sys.exit(1)
+if os.environ.get("FAKE_CODEX_MODE") == "fail":
+    sys.stderr.write("stream disconnected\n")
+    sys.exit(2)
+out = args[args.index("-o") + 1]
+with open(out, "w", encoding="utf-8") as f:
+    f.write(data[:20] + "\n")
+''', encoding="utf-8")
+if WIN:
+    wrapper = MT / "fake-codex.cmd"
+    wrapper.write_text(f'@echo off\r\n"{sys.executable}" "{fake_py}" %*\r\n', encoding="utf-8")
+else:
+    wrapper = MT / "fake-codex"
+    wrapper.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{fake_py}" "$@"\n', encoding="utf-8")
+    wrapper.chmod(0o755)
+os.environ["FAKE_CODEX_LOG"] = str(codex_log)
+m.CFG.clear()
+m.CFG.update(model_backend="codex", codex_exe=str(wrapper), model="gpt-test")
+SYS_TXT, PROMPT_TXT = "SYSTEM-INSTRUCTION-가나다", "PROMPT-BODY-라마바"
+got = m.ask_model(SYS_TXT, PROMPT_TXT)
+log_txt = codex_log.read_text(encoding="utf-8")
+args_line = log_txt.splitlines()[0]
+check("M3 codex 백엔드: 답은 -o 파일 내용, stdin 으로 지시+본문, 인자에 지시 없음, BRAIN_JOURNAL=1, "
+      "사용자 config.toml·execpolicy 규칙을 읽지 않음",
+      got == (SYS_TXT + "\n\n" + PROMPT_TXT)[:20] and "'--ephemeral'" in args_line and "'-s', 'read-only'" in args_line
+      and "'-m', 'gpt-test'" in args_line and "SYSTEM-INSTRUCTION" not in args_line and "PROMPT-BODY" not in args_line
+      and "'--ignore-user-config'" in args_line and "'--ignore-rules'" in args_line
+      and "BRAIN_JOURNAL=1" in log_txt, (got, log_txt[:300]))
+# 모델은 인자로도 받는다
+m.CFG.pop("model")
+codex_log.write_text("", encoding="utf-8")
+got2 = m.ask_model("s", "p", model="gpt-arg")
+check("M3b model 인자가 CFG 보다 우선", got2 and "'gpt-arg'" in codex_log.read_text(encoding="utf-8"), got2)
+try:
+    m.ask_model("s", "p")
+    no_model = False
+except m.TransientError as e:
+    no_model = "model 설정 없음" in str(e)
+check("M3c codex 인데 model 없음 → TransientError", no_model)
+m.CFG["model"] = "gpt-test"
+
+os.environ["FAKE_CODEX_MODE"] = "auth"
+try:
+    m.ask_model("s", "p"); auth_m = False
+except m.AuthError:
+    auth_m = True
+os.environ["FAKE_CODEX_MODE"] = "fail"
+try:
+    m.ask_model("s", "p"); fail_m = False
+except m.TransientError:
+    fail_m = True
+except m.AuthError:
+    fail_m = False
+os.environ["FAKE_CODEX_MODE"] = "echo"
+try:
+    m.ask_model("s", "p"); echo_m = False
+except m.TransientError:
+    echo_m = True
+except m.AuthError:
+    echo_m = False
+os.environ["FAKE_CODEX_MODE"] = "empty"
+try:
+    m.ask_model("s", "p"); empty_m = False
+except m.TransientError:
+    empty_m = True
+os.environ.pop("FAKE_CODEX_MODE")
+m.CFG["codex_exe"] = str(MT / "nope.exe")
+shutil.which = lambda name, *a, **k: None
+la_saved = os.environ.get("LOCALAPPDATA")
+os.environ["LOCALAPPDATA"] = str(MT / "empty-la")
+try:
+    m.ask_model("s", "p"); noexe = False
+except m.TransientError as e:
+    noexe = "찾지 못함" in str(e)
+shutil.which = which_saved
+if la_saved is None:
+    os.environ.pop("LOCALAPPDATA", None)
+else:
+    os.environ["LOCALAPPDATA"] = la_saved
+check("M4 codex: 'Not logged in' 종료 1 → AuthError, 일반 실패·되울린 프롬프트의 author/14015/auth·빈 답·실행 파일 없음 → TransientError",
+      auth_m and fail_m and echo_m and empty_m and noexe, (auth_m, fail_m, echo_m, empty_m, noexe))
+
+# M5. model_backend 가 없으면 지금의 claude 경로(기본 모델 haiku)
+m.CFG.clear()
+seen = {}
+
+
+def claude_run(cmd, prompt, timeout, **kw):
+    seen["cmd"] = cmd
+    return types.SimpleNamespace(stdout="claude 답", stderr="", returncode=0)
+
+
+m._run_model = claude_run
+m.shutil.which = lambda name, *a, **k: "claude.exe"
+got5 = m.ask_model("s", "p")
+shutil.which = which_saved
+check("M5 model_backend 없음 → claude -p --model haiku", got5 == "claude 답" and seen["cmd"][:4] == ["claude.exe", "-p", "--model", "haiku"],
+      seen.get("cmd", [])[:4])
+
+# M6. 요약 뒤 임시 작업 폴더를 지우지 못해도(Windows 에서 시간 초과로 끝낸 프로세스가 파일을 쥐고 있을 때 PermissionError)
+#     받은 답을 그대로 쓴다. 일시 오류로 바꾸면 같은 항목을 다시 요약해 사용량을 또 쓴다
+def codex_run(cmd, prompt, timeout, **kw):
+    Path(cmd[cmd.index("-o") + 1]).write_text("codex 답\n", encoding="utf-8")
+    return types.SimpleNamespace(stdout="", stderr="", returncode=0)
+
+
+rmtree_saved, removed = shutil.rmtree, []
+
+
+def locked_rmtree(path, ignore_errors=False, *a, **k):
+    removed.append((str(path), ignore_errors))
+    if not ignore_errors:
+        raise PermissionError(13, "다른 프로세스가 파일을 사용 중", str(path))
+
+
+shutil.rmtree = locked_rmtree
+m._run_model = codex_run
+m.CFG.clear()
+m.CFG.update(model_backend="codex", codex_exe=str(wrapper), model="gpt-test")
+try:
+    got6 = m.ask_model("s", "p")
+except m.TransientError as e:
+    got6 = f"TransientError: {e}"
+m.CFG.clear()
+m._run_model = claude_run
+m.shutil.which = lambda name, *a, **k: "claude.exe"
+try:
+    got6c = m.ask_model("s", "p")
+except m.TransientError as e:
+    got6c = f"TransientError: {e}"
+shutil.rmtree = rmtree_saved
+shutil.which = which_saved
+for path6, _ in removed:
+    shutil.rmtree(path6, ignore_errors=True)
+check("M6 임시 폴더 정리 실패(PermissionError)가 받은 답을 일시 오류로 바꾸지 않음(codex·claude 둘 다)",
+      got6 == "codex 답" and got6c == "claude 답" and len(removed) == 2 and all(ign for _, ign in removed),
+      (got6, got6c, removed))
+
+# M7. 볼트에 쓰기 직전 비밀정보를 가린다(요약 도구·호출 경로와 상관없이): 일지 줄, dream 제안 파일
+sv = MT / "scrub-vault"
+(sv / "00_Inbox").mkdir(parents=True)
+leak = "ghp_" + "a1B2c3D4e5" * 3
+jp7 = bc.append_journal(sv, _dt.datetime(2026, 10, 2, 9, 0, tzinfo=bc.TZ), "shop-web", f"배포 토큰 {leak} 로 올렸다")
+ip7 = dream.write_inbox(sv, [{"action": "add", "scope": "global", "project": "", "target": "",
+                              "rule": f"키 {leak} 를 쓴다", "why": "이유", "evidence": "근거"}], "dream 규칙 제안", "메타")
+text7 = jp7.read_text(encoding="utf-8") + ip7.read_text(encoding="utf-8")
+check("M7 일지 줄·dream 제안 파일은 쓰기 직전에 비밀정보를 가림", leak not in text7 and text7.count("[비밀정보 제거됨]") == 2,
+      text7[-300:])
 
 # H. sb lint 로 hook 이 만든 파일 형식 확인
 r = subprocess.run([sys.executable, str(SB), "lint", str(jp), *map(str, files)], capture_output=True,

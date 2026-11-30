@@ -34,6 +34,11 @@ jobs:
         run: |
           bash -n install.sh
           fake_home="$(mktemp -d)"
-          HOME="$fake_home" bash install.sh --all
-          test -f "$fake_home/.claude/hooks/brain_common.py"
+          # 요약 도구(claude CLI)가 없으면 설치가 실패(exit 3)로 끝나므로, hook 이 찾는 ~/.local/bin 에 가짜 claude 를 둔다
+          mkdir -p "$fake_home/.local/bin"
+          printf '#!/bin/sh\nexit 0\n' > "$fake_home/.local/bin/claude"
+          chmod +x "$fake_home/.local/bin/claude"
+          HOME="$fake_home" bash install.sh --all --yes
+          test -f "$fake_home/.second-brain/hooks/brain_common.py"
           grep -q brain-journal.py "$fake_home/.claude/settings.json"
+          grep -q brain-dream.py "$fake_home/.codex/hooks.json"

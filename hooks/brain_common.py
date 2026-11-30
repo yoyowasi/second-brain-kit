@@ -1,15 +1,17 @@
 """세컨드 브레인 hook 공용 코드 — Windows·macOS·Linux, Python 3.9+, 표준 라이브러리만.
 
-brain-journal.py(SessionEnd), brain-dream.py(SessionStart), brain-lint-reminder.py(SessionStart)가 함께 쓴다.
+brain-journal.py(Claude Code SessionEnd), brain-dream.py·brain-lint-reminder.py(Claude Code·Codex SessionStart)가 함께 쓴다.
 - 재귀 방지: 진입 스크립트가 맨 처음에 `BRAIN_JOURNAL` 환경 변수를 보고 바로 끝난다.
-  요약용 `claude -p` 는 BRAIN_JOURNAL=1 과 --safe-mode(hook·CLAUDE.md·MCP 끔)로 부른다.
+  요약 모델(config.json "model_backend")은 BRAIN_JOURNAL=1 로 부른다. `claude -p` 는 --safe-mode(hook·CLAUDE.md·MCP 끔),
+  `codex exec` 는 읽기 전용 sandbox·--ephemeral·--ignore-user-config(config.toml 의 MCP·hook 신뢰를 읽지 않음)·--ignore-rules.
 - 볼트: BRAIN_DIR > SECOND_BRAIN > ~/.second-brain/config.json "vault".
-- 상태·대기열·잠금: ~/.second-brain/state/ (볼트 밖, 동기화되지 않음). 실행 기록: ~/.claude/hooks/brain-<이름>.log
-  (BRAIN_LOG_DIR 로 바꿀 수 있다 — 시험용).
+- 상태·대기열·잠금: ~/.second-brain/state/ (볼트 밖, 동기화되지 않음). 실행 기록: hook 폴더(~/.second-brain/hooks)의
+  brain-<이름>.log (BRAIN_LOG_DIR 로 바꿀 수 있다 — 시험용).
 - config.json "journal_exclude": 일지·dream 에서 뺄 작업 폴더 경로 조각 목록(예: 개인 문서 폴더).
-- config.json "journal_sources": 일지에 남길 도구(기본 ["claude", "codex"]). Codex 세션은 SessionEnd 가 없어서
-  다음 Claude Code 세션을 시작할 때 brain-dream.py 따라잡기가 ~/.codex/state_5.sqlite(CODEX_HOME)를 읽기 전용으로
-  보고 일지에만 넣는다(dream 은 Claude Code 기록만 본다).
+- config.json "journal_sources": 일지에 남길 도구(기본 ["claude", "codex"]). Codex 세션은 SessionEnd 를 쓰지 않아서
+  30분 넘게 조용해진 뒤 다음 세션(Claude Code·Codex)을 시작할 때 brain-dream.py 따라잡기가 ~/.codex/state_5.sqlite
+  (CODEX_HOME)를 읽기 전용으로 보고 일지에 넣는다. dream 은 config.json "dream_sources"(기본 agents)의 대화를 본다.
+- 일지·dream 제안은 볼트에 쓰기 직전에 비밀정보 패턴을 가린다(scrub, 요약 도구와 상관없이).
 - hook 은 볼트 git 을 커밋·push 하지 않는다(사용자나 Obsidian Git 같은 백업 도구 몫).
 """
 import datetime as dt
@@ -36,11 +38,13 @@ LOG_DIR = Path(os.environ.get("BRAIN_LOG_DIR") or HOOK_DIR)
 CLAUDE_DIR = Path(os.environ.get("CLAUDE_CONFIG_DIR") or HOME / ".claude")
 PROJECTS = CLAUDE_DIR / "projects"
 GLOBAL_MD = CLAUDE_DIR / "CLAUDE.md"
-SB_SCRIPT = CLAUDE_DIR / "skills" / "second-brain" / "scripts" / "sb.py"
-SB_HOME = Path(os.environ.get("SECOND_BRAIN_HOME") or HOME / ".second-brain")
+# sb.py 는 Claude 스킬 폴더 또는 Codex(.agents) 스킬 폴더 중 있는 쪽을 쓴다.
+SB_CANDIDATES = (CLAUDE_DIR / "skills" / "second-brain" / "scripts" / "sb.py",
+                 HOME / ".agents" / "skills" / "second-brain" / "scripts" / "sb.py")
+SB_HOME = Path(os.environ.get("SECOND_BRAIN_HOME") or HOME / ".second-brain").expanduser()
 STATE = SB_HOME / "state"
 QUEUE = STATE / "queue"
-CODEX_HOME = Path(os.environ.get("CODEX_HOME") or HOME / ".codex")
+CODEX_HOME = Path(os.environ.get("CODEX_HOME") or HOME / ".codex").expanduser()
 CODEX_DB = "state_5.sqlite"
 
 # hook 과 떼어 낸 프로세스는 셸 설정을 읽지 않는다. claude CLI 가 있는 곳을 앞에 둔다.
@@ -98,6 +102,44 @@ def journal_source_on(name):
     """config.json "journal_sources"(기본 ["claude", "codex"])에 든 도구의 세션만 일지에 남긴다."""
     sources = CFG.get("journal_sources", ["claude", "codex"])
     return name in (sources if isinstance(sources, list) else ["claude", "codex"])
+
+
+def agents():
+    """config.json "agents"(기본 ["claude"]) — 이 PC 에서 쓰는 도구."""
+    value = CFG.get("agents", ["claude"])
+    return value if isinstance(value, list) else ["claude"]
+
+
+def dream_source_on(name):
+    """config.json "dream_sources"(기본 agents())에 든 도구의 대화만 dream 이 본다."""
+    sources = CFG.get("dream_sources", agents())
+    return name in (sources if isinstance(sources, list) else agents())
+
+
+def sb_script():
+    """SB_CANDIDATES 중 실제로 있는 첫 sb.py. 없으면 None."""
+    for path in SB_CANDIDATES:
+        if path.is_file():
+            return path
+    return None
+
+
+def codex_exe():
+    """codex 실행 파일: 설정 > PATH > Windows 앱 설치 폴더의 가장 최근 버전. 없으면 None."""
+    configured = CFG.get("codex_exe")
+    if configured and Path(str(configured)).expanduser().is_file():
+        return str(Path(str(configured)).expanduser())
+    found = shutil.which("codex")
+    if found:
+        return found
+    local = os.environ.get("LOCALAPPDATA")
+    if os.name == "nt" and local:
+        builds = sorted((Path(local) / "OpenAI" / "Codex" / "bin").glob("*/codex.exe"),
+                        key=lambda p: p.stat().st_mtime, reverse=True)
+        if builds:
+            return str(builds[0])
+    # macOS: 앱 번들 안 경로는 아직 확인하지 못해 후보를 두지 않는다(설정 codex_exe 나 PATH 로 지정).
+    return None
 
 
 # ---------------------------------------------------------------- 기록·상태·잠금
@@ -640,7 +682,22 @@ def _run_model(cmd, prompt, timeout, **kw):
     return subprocess.CompletedProcess(cmd, p.returncode, out, err)
 
 
-def ask_model(system, prompt, model="haiku", timeout=240):
+def _remove_workdir(path):
+    """요약용 임시 폴더를 지운다. Windows 에서 시간 초과로 끝낸 프로세스가 파일을 잠시 쥐고 있으면 지우지 못하는데,
+    그 오류가 이미 받은 답을 일시 오류로 바꿔(다시 유료 호출) 버리지 않게 무시한다(남은 폴더는 임시 폴더 정리 몫)."""
+    if path:
+        shutil.rmtree(path, ignore_errors=True)
+
+
+def ask_model(system, prompt, model=None, timeout=240):
+    """모델 한 번 호출. config.json "model_backend"(기본 claude)에 따라 claude -p 또는 codex exec."""
+    if CFG.get("model_backend", "claude") == "codex":
+        return _ask_codex(system, prompt, model or CFG.get("model"), timeout)
+    model = model or CFG.get("model") or "haiku"
+    return _ask_claude(system, prompt, model, timeout)
+
+
+def _ask_claude(system, prompt, model, timeout):
     """도구 없는 claude -p 한 번. 입력은 stdin 으로 넘긴다(명령줄 길이 제한 회피)."""
     exe = shutil.which("claude")
     if not exe:
@@ -651,19 +708,66 @@ def ask_model(system, prompt, model="haiku", timeout=240):
     cmd = [exe, "-p", "--model", model, "--setting-sources", "project", "--strict-mcp-config",
            "--tools", "", "--no-session-persistence", "--safe-mode", "--output-format", "text",
            "--system-prompt", system]
+    tmp = None
     try:
-        with tempfile.TemporaryDirectory(prefix="brain-") as tmp:
-            r = _run_model(cmd, prompt, timeout, cwd=tmp, env=env)
+        tmp = tempfile.mkdtemp(prefix="brain-")
+        r = _run_model(cmd, prompt, timeout, cwd=tmp, env=env)
     except subprocess.TimeoutExpired:
         raise TransientError(f"claude -p 시간 초과({timeout}초)")
     except OSError as e:
         raise TransientError(f"claude -p 실행 실패: {e}")
+    finally:
+        _remove_workdir(tmp)
     out, err = (r.stdout or "").strip(), (r.stderr or "").strip()
     if (len(out) < 400 and _AUTH_HEAD.match(out) and _AUTH_CLI.search(out)) \
             or (r.returncode != 0 and _AUTH_ANY.search(f"{out[:300]}\n{err[:500]}")):
         raise AuthError((out or err)[:300])
     if r.returncode != 0 or not out:
         raise TransientError(f"claude -p 실패(exit {r.returncode}): {(err or out)[:300]}")
+    return out
+
+
+# 로그인 실패 문구만 본다. 단어 경계를 두고, 아래에서 stderr 의 끝부분만 검사한다(앞쪽은 되울린 프롬프트일 수 있음).
+_CODEX_AUTH = re.compile(r"(?i)\blogged in\b|not logged|log ?in required|unauthori[sz]ed|\b401\b|authenticat")
+
+
+def _ask_codex(system, prompt, model, timeout):
+    """codex exec 한 번. 지시·본문은 stdin 으로 넘기고(인자로 주면 Windows codex.cmd 를 거치며 깨진다) 답은 -o 파일에서 읽는다."""
+    exe = codex_exe()
+    if not exe:
+        raise TransientError("codex 실행 파일을 찾지 못함")
+    if not model:
+        raise TransientError("model_backend codex 인데 model 설정 없음")
+    env = dict(os.environ, BRAIN_JOURNAL="1")
+    tmp = None
+    try:
+        tmp = tempfile.mkdtemp(prefix="brain-")
+        workdir = Path(tmp) / "work"
+        workdir.mkdir()
+        answer = Path(tmp) / "answer.txt"
+        # 사용자 config.toml(MCP 서버·다른 도구 hook 신뢰·모델 제공자 설정)과 execpolicy 규칙을 읽지 않는다.
+        # 로그인은 그대로 CODEX_HOME 의 것을 쓴다(`codex exec --help`: "auth still uses CODEX_HOME")
+        cmd = [exe, "exec", "-m", str(model), "-s", "read-only", "--ephemeral", "--skip-git-repo-check",
+               "--ignore-user-config", "--ignore-rules", "-C", str(workdir), "-o", str(answer)]
+        r = _run_model(cmd, system + "\n\n" + prompt, timeout, cwd=str(workdir), env=env)
+        try:
+            out = answer.read_text(encoding="utf-8", errors="replace").strip()
+        except OSError:
+            out = ""
+    except subprocess.TimeoutExpired:
+        raise TransientError(f"codex exec 시간 초과({timeout}초)")
+    except OSError as e:
+        raise TransientError(f"codex exec 실행 실패: {e}")
+    finally:
+        _remove_workdir(tmp)
+    err = (r.stderr or "").strip()
+    if r.returncode != 0:
+        detail = err[-500:]
+        if _CODEX_AUTH.search(detail):
+            raise AuthError(detail.strip()[:300])
+        raise TransientError(f"codex exec 실패(exit {r.returncode}): {detail.strip()[:300]}")
+    if not out:
+        raise TransientError("codex exec 가 빈 답을 줌")
     return out
 
 
@@ -694,7 +798,8 @@ def journal_path(v, day):
 def append_journal(v, when, label, summary):
     day = when.date().isoformat()
     path = journal_path(v, day)
-    line = f"- {when:%H:%M} [{label}] {summary}"
+    # 볼트(동기화·백업됨)에 쓰기 직전에 한 번 더 가린다. 요약 도구(claude·codex)와 부른 쪽과 상관없이
+    line = scrub(f"- {when:%H:%M} [{label}] {summary}")
     path.parent.mkdir(parents=True, exist_ok=True)
     try:  # exists() 는 드라이브 오류도 False 로 삼킨다. 없다고 확인될 때만 새로 만들어 그날 일지를 덮어쓰지 않는다
         text, new = path.read_text(encoding="utf-8", errors="replace"), False
@@ -702,7 +807,7 @@ def append_journal(v, when, label, summary):
         new = True
         text = (f"---\ntype: journal\ntags: []\ncreated: {when:%Y-%m-%dT%H:%M}\n---\n# {day} 세션\n\n"
                 f"← [[{day}]] · 세션 일지 hook 이 남기는 자동 일지다(Claude Code 는 세션이 끝날 때, "
-                f"Codex 는 다음 Claude Code 세션을 시작할 때 한 줄씩). 손으로 고치지 않는다.\n")
+                f"Codex 는 30분 넘게 조용해진 뒤 다음 세션을 시작할 때 한 줄씩). 손으로 고치지 않는다.\n")
     rows = text.rstrip("\n").split("\n")
     if line in rows:
         return path
@@ -950,12 +1055,23 @@ def drain_queue(logname, limit=25):
     return None
 
 
-def run_sb(*args, timeout=120):
-    if not SB_SCRIPT.exists():
+def sb_run(*args, timeout=120):
+    """sb.py 를 돌려 CompletedProcess 를 돌려준다. sb.py 가 없거나 시간이 지나면 None(한 줄 기록)."""
+    script = sb_script()
+    if not script:
+        log("common", "sb.py 를 찾지 못함: " + " | ".join(str(c) for c in SB_CANDIDATES))
         return None
     v = vault()
     env = dict(os.environ, **({"SECOND_BRAIN": str(v)} if v else {}))  # hook 과 같은 볼트를 쓰게
-    r = subprocess.run([sys.executable, str(SB_SCRIPT), *args], capture_output=True, text=True,
-                       encoding="utf-8", errors="replace", timeout=timeout, env=env,
-                       creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0)
-    return (r.stdout or r.stderr or "").strip()
+    try:
+        return subprocess.run([sys.executable, str(script), *args], capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=timeout, env=env,
+                              creationflags=CREATE_NO_WINDOW if os.name == "nt" else 0)
+    except subprocess.TimeoutExpired:
+        log("common", f"sb.py {' '.join(args)} 시간 초과({timeout}초)")
+        return None
+
+
+def run_sb(*args, timeout=120):
+    r = sb_run(*args, timeout=timeout)
+    return None if r is None else (r.stdout or r.stderr or "").strip()

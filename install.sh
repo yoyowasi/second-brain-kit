@@ -1,28 +1,34 @@
 #!/usr/bin/env bash
-# Installs the second-brain skill for Claude Code (and optionally Codex and/or Antigravity),
-# plus the Claude Code extras: hooks (session journal, dream, lint reminder) and the /inbox, /init-project skills.
-# Usage: bash install.sh [--codex] [--antigravity] [--all]
-# --codex also installs the second-brain skill to ~/.agents/skills (Codex user skills folder).
-# --antigravity also installs it to ~/.gemini/config/skills (Antigravity user skills folder).
-# --all is --codex --antigravity. Only the second-brain skill goes there; hooks and the other skills are Claude Code only.
-# Personal settings live in ~/.second-brain/ (config.json, local.md) and are never touched.
-# ~/.claude/settings.json and ~/.claude/CLAUDE.md are edited only when needed, after a .bak-<timestamp> copy.
+# Installs second-brain for Claude Code and/or Codex (and optionally Antigravity): skill, hooks, settings, rules copies.
+# It finds Python 3.9+ and runs tools/setup.py, which detects your setup, asks a few questions, shows what will
+# change, applies it, and moves existing learned rules into the vault.
+# Usage: bash install.sh [--yes] [--codex] [--antigravity] [--all] [--remove] [--agents claude,codex]
+#        [--model-backend claude|codex] [--model NAME] [--vault DIR]
+# --yes answers no questions (defaults: previous ~/.second-brain/config.json values, then detected values).
+# --codex installs the Codex part even if Codex was not detected. --antigravity also copies the skill to ~/.gemini.
+# --all is --codex --antigravity. --remove only unregisters the hooks (files are never deleted).
+# Personal settings live in ~/.second-brain/ (config.json, local.md). Files are edited only after a .bak-<timestamp> copy.
 set -euo pipefail
 
 kit="$(cd "$(dirname "$0")" && pwd)"
-for arg in "$@"; do
-  case "$arg" in
-    --codex|--antigravity|--all) ;;
-    *) echo "Unknown option: $arg (use --codex, --antigravity, --all)" >&2; exit 1 ;;
+action=install
+flags=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --codex|--antigravity|--all|--yes) flags+=("$1") ;;
+    --agents=*|--model=*|--model-backend=*|--vault=*) flags+=("${1%%=*}" "${1#*=}") ;;
+    --agents|--model|--model-backend|--vault)
+      [ $# -ge 2 ] || { echo "Missing value for $1" >&2; exit 1; }
+      flags+=("$1" "$2"); shift ;;
+    --remove) action=remove ;;
+    *) echo "Unknown option: $1 (use --yes, --codex, --antigravity, --all, --remove, --agents, --model, --model-backend, --vault)" >&2; exit 1 ;;
   esac
+  shift
 done
 
 py=python3; python3 -c "" 2>/dev/null || py=python   # Windows Git Bash: python3 may be a Store alias
 "$py" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' ||
   { echo "Python 3.9+ not found as $py. Install it and run again." >&2; exit 1; }
 
-# Skill copies (second-brain to every target; Claude Code extras: hooks, /inbox, /init-project, settings.json hook entries, CLAUDE.md brain block)
-"$py" "$kit/tools/claude_setup.py" install --python "$py" --claude-dir "$HOME/.claude" --home "$HOME" "$@"
-
-echo "Next: $py \"$HOME/.claude/skills/second-brain/scripts/sb.py\" init <new vault folder>   (or: setup <existing vault>)"
-echo "Hooks summarize sessions with the claude CLI: run 'claude auth login' once in a terminal."
+# stdin stays attached so the questions work in a real terminal
+"$py" "$kit/tools/setup.py" "$action" --python "$py" --home "$HOME" --claude-dir "$HOME/.claude" ${flags[@]+"${flags[@]}"}

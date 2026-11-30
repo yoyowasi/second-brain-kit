@@ -17,14 +17,14 @@ argument-hint: "[만들기 / 찾기 / 기록 / 오늘 노트 / 인박스 정리 
 5. 날짜는 `sb today`로 얻는다(오늘·요일·ISO 주차·월~일·일일/주간 노트 경로). 요일 이름("금요일까지")은 `sb today --date <후보>`로 요일을 확인한다. 머리로 계산하지 않는다.
 6. 다른 프로젝트 폴더에서 일할 때는 볼트 파일을 **절대 경로**로 다룬다. 상대 경로를 쓰면 지금 작업 폴더에 노트가 잘못 생긴다.
 7. 쓸 일이 생길 것 같으면(조건부 계획이라도) [references/capture.md](references/capture.md)를 먼저 읽는다.
-8. **자동으로 쌓이는 층**(Claude Code hook을 설치했을 때 — 키트 README "자동 기록"): 세션 일지 `10_Daily/Journal/YYYY-MM-DD 세션.md`(줄마다 `- HH:MM [프로젝트] 요약`, Codex 세션은 `[codex·폴더]`), dream 규칙 제안 `00_Inbox/*dream*.md`(`type: dream`), 색인 `99_System/색인.md`. 읽기만 하고 손으로 고치지 않는다. dream 제안과 점검 결과(`type: check`)는 `/inbox`에서만 처리한다(예외: "점검" 절차 3번의 이어받기). 세션 맥락에 `[brain] ...` 줄이 있으면 그 지시대로 첫 답 끝에 한 줄로 제안한다.
+8. **자동으로 쌓이는 층**(키트의 hook을 Claude Code·Codex에 설치했을 때 — 키트 README "자동 기록"): 세션 일지 `10_Daily/Journal/YYYY-MM-DD 세션.md`(줄마다 `- HH:MM [프로젝트] 요약`, Codex 세션은 `[codex·폴더]`), dream 규칙 제안 `00_Inbox/*dream*.md`(`type: dream`), 색인 `99_System/색인.md`. 읽기만 하고 손으로 고치지 않는다. dream 제안과 점검 결과(`type: check`)는 `/inbox`(Codex는 `$inbox`)에서만 처리한다(예외: "점검" 절차 3번의 이어받기). AI 작업 규칙의 원본은 `99_System/배운 규칙.md`다. 에이전트 지침 파일(`CLAUDE.md`·Codex `AGENTS.md`)의 규칙 구역은 `sb rules sync`가 만드는 사본이라 직접 고치지 않는다. 세션 맥락에 `[brain] ...` 줄이 있으면 그 지시대로 첫 답 끝에 한 줄로 제안한다.
 
 ## 1. 볼트가 없을 때: 만들기·연결하기
 
 - "세컨드 브레인 만들어줘": 만들 위치를 묻는다(기본 제안 `~/Documents/SecondBrain`, Windows는 짧은 경로 권장). `sb init "<폴더>"`로 스타터 볼트를 만든다(노트가 이미 있는 폴더는 거부된다). 이어서 사용자가 할 일을 안내한다: Obsidian에서 그 폴더를 보관소로 열기 → Dataview·Templater 켜기 → Templater 템플릿 폴더 `99_System/Templates`. 자세한 안내는 저장소의 `docs/세컨드-브레인-만들기.md`.
 - Obsidian이 **열기 전에** 만든다. Templater가 새 파일 생성 시 실행되도록 켜진 볼트에 템플릿 파일을 넣으면 구문이 실행돼 망가진다.
 - 기존 볼트가 있으면 `sb setup "<폴더>"`. 경고(AGENTS.md·템플릿 없음)가 나오면 스타터 파일을 보여 주고, 볼트에 맞게 고쳐 넣을지 사용자에게 묻는다.
-- 다른 에이전트에도 이 스킬을 넣으려면 키트 저장소의 설치 스크립트를 쓴다: `-Codex`·`--codex`는 `~/.agents/skills/`, `-Antigravity`·`--antigravity`는 Antigravity 사용자 스킬 폴더 `~/.gemini/config/skills/`(Windows에서 Antigravity 내장 `migrate-workflows` 스킬 문서로 확인), `-All`·`--all`은 둘 다. Claude Code에는 늘 설치되고, 다른 에이전트에는 이 스킬만 간다.
+- 다른 에이전트에도 이 스킬을 넣으려면 키트 저장소의 설치 스크립트(`install.ps1`·`install.sh`)를 다시 실행해 쓸 에이전트를 고른다. Claude Code(`~/.claude/skills/`)와 Codex(`~/.agents/skills/`)에는 이 스킬과 `inbox`·`init-project`가 들어간다. hook 파일은 두 에이전트가 같이 쓰는 `~/.second-brain/hooks/`에 한 벌 복사되고 각 에이전트에 등록된다. Antigravity(`-Antigravity`·`--antigravity`, 사용자 스킬 폴더 `~/.gemini/config/skills/` — Windows에서 Antigravity 내장 `migrate-workflows` 스킬 문서로 확인)에는 이 스킬만 간다.
 
 ## 2. 경계
 
@@ -46,15 +46,16 @@ argument-hint: "[만들기 / 찾기 / 기록 / 오늘 노트 / 인박스 정리 
 | "해결 기록 남겨줘", 다시 쓸 원인을 확인함 | `해결 기록/`에 Fix 노트 또는 기존 노트에 사례 추가 | [capture.md](references/capture.md) |
 | "참고 자료로 정리", 대응표·설정값·업무 개념 | `sb new resource` | [capture.md](references/capture.md) |
 | "오늘 노트에 적어줘", "할 일 추가" | 할 일의 원본 위치를 정해 덧붙이기 | 5절 |
-| "기억해", "브레인에 넣어" | 지식·사실·결정이면 찾고 나서 맞는 노트에(해결 기록·참고 자료·프로젝트·영구 노트), 애매하면 `sb new inbox`. 쓰고 `sb log ingest`. Claude 작업 방식에 대한 교정·규칙이면 볼트가 아니라 해당 프로젝트 에이전트 메모리에(모든 프로젝트 공통이면 전역 지침에 둘지 묻는다) | 5절, [capture.md](references/capture.md) |
+| "기억해", "브레인에 넣어" | 지식·사실·결정이면 찾고 나서 맞는 노트에(해결 기록·참고 자료·프로젝트·영구 노트), 애매하면 `sb new inbox`. 쓰고 `sb log ingest`. AI 작업 방식에 대한 교정·규칙이면 볼트 노트가 아니라 `sb rules add`로 규칙 원본(`99_System/배운 규칙.md`)에 넣는다(설치한 에이전트 지침 파일에 사본이 같이 들어간다). 전역인지 프로젝트인지 애매하면 묻는다 | 표 아래, [capture.md](references/capture.md) |
 | "브레인에 남길까요?"에 "응" | AGENTS.md "브레인에 남기기" → `sb log query` | [capture.md](references/capture.md) |
 | "메모해 둬", 분류가 애매함 | `sb new inbox` | 5절 |
 | "세컨드 브레인 점검", "브레인 점검", "볼트 점검" | AGENTS.md "점검" 절차 → 점검 결과 `sb new check` → `sb log lint` | 6절 |
-| 인박스·dream 제안·점검 결과 처리, 저장소 노트 | 사용자에게 `/inbox`(또는 `/inbox 같이`), `/init-project [경로]`를 안내(직접 부르는 스킬) | — |
+| 인박스·dream 제안·점검 결과 처리, 저장소 노트 | 사용자에게 직접 부르는 스킬을 안내: Claude Code는 `/inbox`(또는 `/inbox 같이`)·`/init-project [경로]`, Codex는 `$inbox`(또는 `$inbox 같이`)·`$init-project [경로]` | — |
 | "프로젝트 만들어줘", 며칠 이어지는 일 | `sb new project` | 5절 |
 | "○○ 노트 90_Archive로 옮겨줘" | 이동 후 `sb backlinks` 확인 | 2절 |
 | "인박스 정리", "오늘 노트", "주간 리뷰", "노트 정제" | `AGENTS.md` 반복 작업의 같은 이름 절차 | 6절 |
 
+- **"기억해"로 준 작업 규칙**: 사용자가 직접 말했으니 승인을 따로 받지 않고 넣는다. 모든 프로젝트에 통하면 `sb rules add --scope global "<규칙>"`, 한 프로젝트 것이면 `sb rules add --scope project --key <slug> --label <프로젝트 이름> "<규칙>" [--why "<이유>"] [--how "<적용 방법>"]`(slug는 프로젝트 실제 경로에서 영문·숫자가 아닌 글자를 `-`로 바꾼 것, 예 `C:\work\shop-web` → `C--work-shop-web`). 명령이 번호(`[Lnn]`·`[Pnn]`)·출처(`기억해 <날짜>`)를 달고 비밀정보를 거르고 사본까지 맞춘다. `같은 규칙이 이미 있습니다`면 그 번호를, `전역 규칙이 이미 30개입니다`면 합칠 줄을 사용자에게 묻는다. `배운 규칙 원본이 없습니다`가 나오면 `sb rules import`로 원본을 먼저 만들고(옮길 옛 규칙이 없으면 빈 원본) 다시 넣는다. 같은 볼트를 쓰는 다른 PC가 이미 만들었는데 볼트 동기화가 아직이면 만들지 말고 동기화가 끝난 뒤에 넣는다(두 원본이 부딪혀 충돌 사본이 생긴다). 원본에 그 slug의 `<!-- key: <slug> -->` 절이 이미 있으면 `--label`에는 그 절 이름(`## 프로젝트 <이름>`의 이름, 옛 규칙을 옮긴 절은 slug 그대로)을 쓴다(다른 이름을 주면 같은 프로젝트 절이 둘 생긴다). 에이전트 자기 메모리·지침 파일에는 따로 적지 않는다.
 - 찾기·"확인만" 요청은 읽기 전용이다. 볼트에 없던 사실을 이번에 새로 확인했을 때만 `local.md` 기록 정책을 따른다. 볼트 기록을 다시 확인한 것은 새 사실이 아니다. 정책이 없으면 작업 끝에 "해결 기록으로 남길까요?"라고 한 줄 제안한다.
 - 해결 기록이 아닌 종합·비교·분석·웹 조사 답은 끝에 "브레인에 남길까요?"를 한 줄로 묻는다(단순 사실 확인·코드 작업 보고·이미 볼트에 있는 내용이면 묻지 않는다).
 - 기록할 대상(화면·파일·환경)이 정해지지 않았거나, 찾은 증거가 사용자의 말과 어긋나면 **쓰기 전에** 후보 2~3개와 증거를 보여 주고 한 번 묻는다. 쓰고 나서 묻지 않는다.

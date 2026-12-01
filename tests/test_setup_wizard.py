@@ -144,7 +144,8 @@ class DetectAskTests(WizardBase):
         (self.claude / "CLAUDE.md").write_text(
             "<!-- brain:start -->\n# 배운 규칙 (dream)\n- [L01] x\n<!-- brain:end -->\n", encoding="utf-8")
         d = self.detect()
-        self.assertEqual(d.vault, self.vault)
+        # sb.py init 은 볼트를 실제 경로로 적는다(macOS /var -> /private/var, Windows 8.3 짧은 이름 -> 긴 이름)
+        self.assertEqual(d.vault, Path(os.path.realpath(self.vault)))
         self.assertTrue(d.legacy_rules)
         self.assertIsNone(d.rules_file)
 
@@ -1315,7 +1316,10 @@ class LeftoverFixTests(WizardBase):
         self.assertIn("python3 tools/setup.py install", hint)
         self.assertIn("--python python3", hint)
         self.assertIn("--claude-dir " + shlex.quote(str(other)), hint)
-        self.assertNotIn(shlex.quote(str(self.claude)), hint)  # 같은 옵션을 두 번 주면 뒤의 값이 이긴다
+        # 설명 문장에는 방금 설치한 폴더가 일부러 나온다. 다시 설치하는 명령줄에만 옛 폴더가 없어야 한다.
+        # 따옴표 없이 찾는다: shlex.quote 로 찾으면 Windows 경로는 따옴표가 붙어 원래 나올 수 없는 검색어가 된다.
+        commands = hint.split(chr(10), 1)[1]
+        self.assertNotIn(str(self.claude), commands)
         self.assertIn("(PowerShell) python3 tools/setup.py install", hint)
 
     def test_skill_copies_linked_to_the_kit_are_skipped(self):

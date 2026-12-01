@@ -1,4 +1,4 @@
-"""세컨드 브레인 설치 — second-brain 스킬 복사, Claude Code 쪽 hook·전용 스킬 복사와 settings.json·전역 CLAUDE.md 고치기.
+"""세컨드 브레인 설치 — second-brain 스킬 복사, hook(~/.second-brain/hooks)·Claude Code 전용 스킬 복사와 settings.json·전역 CLAUDE.md 고치기.
 Python 3.9+, 표준 라이브러리만.
 
   python tools/claude_setup.py install [--python CMD] [--claude-dir DIR] [--home DIR] [--codex] [--antigravity] [--all]
@@ -10,7 +10,8 @@ Python 3.9+, 표준 라이브러리만.
 여러 번 실행해도 결과가 같다(멱등). 고칠 것이 있을 때만 원본을 `<파일>.bak-<날짜시각>` 으로 남기고 쓴다.
 대상 폴더는 기본 ~/.claude 다. install.ps1·install.sh 가 --claude-dir·--home 을 넘겨 부른다.
 Codex(~/.agents/skills)·Antigravity(~/.gemini/config/skills)에는 second-brain 스킬만 복사한다.
-hook·/inbox·/init-project·settings.json·CLAUDE.md 는 Claude Code 전용이다.
+/inbox·/init-project·settings.json·CLAUDE.md 는 Claude Code 전용이다. hook 파일은 Codex 와 같이 쓰는
+~/.second-brain/hooks(SECOND_BRAIN_HOME 이 있으면 그 아래)에 둔다.
 """
 import argparse
 import datetime as dt
@@ -40,8 +41,14 @@ def has_brain(group):
     return isinstance(inner, list) and any(is_brain(h) for h in inner)
 
 
+def py_command(python):
+    """실행 파일 경로(공백 가능)는 따옴표로 감싼다. python·python3·py -3 같은 이름은 그대로(codex_setup.command 와 같은 규칙)."""
+    return f'"{python}"' if Path(python).is_file() else python
+
+
 def canonical(python, names):
-    return {"hooks": [{"type": "command", "command": f'{python} "$HOME/.claude/hooks/{name}"', "timeout": 10}
+    py = py_command(python)
+    return {"hooks": [{"type": "command", "command": f'{py} "$HOME/.second-brain/hooks/{name}"', "timeout": 10}
                       for name in names]}
 
 
@@ -91,20 +98,20 @@ def save(path, before, data, label):
     print(f"{label}: {'갱신' if saved else '만듦'} ({path})" + (f" — 백업 {saved.name}" if saved else ""))
 
 
-def load_settings(path):
+def load_settings(path, label="settings.json"):
     if not path.exists():
         return None, {}
     raw = path.read_bytes()
     try:
         data = json.loads(raw.decode("utf-8-sig"))
     except (UnicodeDecodeError, ValueError) as e:
-        sys.exit(f"settings.json 을 읽지 못해 고치지 않았습니다({e}): {path}\n"
+        sys.exit(f"{label} 을 읽지 못해 고치지 않았습니다({e}): {path}\n"
                  "JSON 형식을 고친 뒤 다시 실행하세요.")
     if not isinstance(data, dict) or not isinstance(data.get("hooks", {}), dict):
-        sys.exit(f"settings.json 모양이 예상과 달라 고치지 않았습니다(최상위·hooks 가 객체가 아님): {path}")
+        sys.exit(f"{label} 모양이 예상과 달라 고치지 않았습니다(최상위·hooks 가 객체가 아님): {path}")
     odd = [event for event, groups in data.get("hooks", {}).items() if not isinstance(groups, list)]
     if odd:  # 이벤트 값은 hook 그룹 목록이어야 한다. 아니면 어디에 넣을지 알 수 없으니 손대지 않는다.
-        sys.exit(f"settings.json 모양이 예상과 달라 고치지 않았습니다(hooks.{odd[0]} 이 목록이 아님): {path}")
+        sys.exit(f"{label} 모양이 예상과 달라 고치지 않았습니다(hooks.{odd[0]} 이 목록이 아님): {path}")
     return raw, data
 
 
@@ -124,9 +131,17 @@ def configure_settings(claude, python):
     if not others and all(present[event] == [wanted[event]] for event in EVENTS):  # 이미 그대로면 순서도 건드리지 않는다
         print(f"settings.json: 변경 없음 ({path})")
         return
+    spots = {}  # 옛 등록(~/.claude/hooks 포함)이 있던 자리. 그 자리에 새 그룹을 넣는다
+    for event in EVENTS:
+        groups = hooks.get(event)
+        if isinstance(groups, list):
+            at = next((i for i, g in enumerate(groups) if has_brain(g)), None)
+            if at is not None:
+                spots[event] = at + (1 if any(not is_brain(h) for h in groups[at]["hooks"]) else 0)
     strip_brain(hooks)
     for event, group in wanted.items():
-        hooks.setdefault(event, []).append(group)
+        groups = hooks.setdefault(event, [])
+        groups.insert(spots.get(event, len(groups)), group)
     save(path, raw, dump(data), "settings.json")
 
 
@@ -146,17 +161,35 @@ def configure_claude_md(claude):
     save(path, raw, head + text.encode("utf-8"), "CLAUDE.md")
 
 
-def copy_files(claude):
-    hooks = claude / "hooks"
-    hooks.mkdir(parents=True, exist_ok=True)
+def copy_hooks(hook_dir):
+    hook_dir.mkdir(parents=True, exist_ok=True)
     for name in HOOK_FILES:
-        shutil.copyfile(KIT / "hooks" / name, hooks / name)
-    print(f"Installed: {hooks} ({', '.join(HOOK_FILES)})")
+        shutil.copyfile(KIT / "hooks" / name, hook_dir / name)
+    print(f"Installed: {hook_dir} ({', '.join(HOOK_FILES)})")
+
+
+def linked_to_kit(src, dst):
+    """dst 가 킷 폴더 src 와 같은 곳(킷을 가리키는 심볼릭 링크·정션)이면 True. 복사하면 같은 파일이라 SameFileError 로 멈추고,
+    복사할 필요도 없다(이미 킷의 최신 파일이다)."""
+    if not same_dir(src, dst):
+        return False
+    print(f"건너뜀: {dst} 는 킷 폴더 {src} 를 가리키는 링크라 복사하지 않습니다(킷 파일을 그대로 씀)")
+    return True
+
+
+def copy_claude_skills(claude):
     for skill in SKILLS:
         dst = claude / "skills" / skill
+        if linked_to_kit(KIT / "skills" / skill, dst):
+            continue
         dst.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(KIT / "skills" / skill / "SKILL.md", dst / "SKILL.md")
         print(f"Installed: {dst}")
+
+
+def old_hook_files(claude):
+    folder = claude / "hooks"
+    return sorted(p for p in folder.glob("brain*.py") if p.is_file()) if folder.is_dir() else []
 
 
 def skill_targets(claude, home, codex=False, antigravity=False):
@@ -177,6 +210,8 @@ def same_dir(a, b):
 
 def copy_skill(dst):
     src = KIT / "skills" / SKILL
+    if linked_to_kit(src, dst):
+        return
     for path in sorted(src.rglob("*")):
         rel = path.relative_to(src)
         if not path.is_file() or path.name in SKIP_NAMES or "__pycache__" in rel.parts:
@@ -198,19 +233,25 @@ def main():
     ap.add_argument("--all", action="store_true", help="--codex --antigravity 와 같다(Claude Code 는 늘 설치)")
     a = ap.parse_args()
     claude, home = Path(a.claude_dir), Path(a.home)
+    sb_home = Path(os.environ.get("SECOND_BRAIN_HOME") or home / ".second-brain").expanduser()
+    hook_dir = sb_home / "hooks"
     if a.action == "install":
         for dst in skill_targets(claude, home, a.codex or a.all, a.antigravity or a.all):
             copy_skill(dst)
-        copy_files(claude)
+        copy_hooks(hook_dir)
+        copy_claude_skills(claude)
         configure_settings(claude, a.python)
         configure_claude_md(claude)
-        if not same_dir(claude, Path.home() / ".claude"):  # 등록한 명령은 어느 PC 에서나 통하도록 $HOME/.claude/hooks 를 가리킨다
-            print(f'주의: settings.json 의 hook 명령은 "$HOME/.claude/hooks/..." 를 가리키는데 hook 파일은 {claude / "hooks"} 에 '
-                  "복사했습니다. Claude Code 가 이 폴더를 설정 폴더로 쓰면(CLAUDE_CONFIG_DIR) settings.json 의 경로를 그 폴더로 직접 고치세요.")
+        old = old_hook_files(claude)
+        if old:
+            print(f"옛 hook 위치 {claude / 'hooks'} 의 brain*.py 는 더 이상 쓰지 않습니다. 지워도 됩니다(자동으로 지우지 않음).")
+        if not same_dir(sb_home, Path.home() / ".second-brain"):  # 등록한 명령은 어느 PC 에서나 통하도록 $HOME/.second-brain/hooks 를 가리킨다
+            print(f'주의: settings.json 의 hook 명령은 "$HOME/.second-brain/hooks/..." 를 가리키는데 hook 파일은 {hook_dir} 에 '
+                  "복사했습니다. 이 위치가 실제 홈의 ~/.second-brain 이 아니면 settings.json 의 경로를 그 폴더로 직접 고치세요.")
         active = os.environ.get("CLAUDE_CONFIG_DIR")
         if active and not same_dir(claude, active):  # install 스크립트는 늘 ~/.claude 를 넘기므로 여기서 잡는다
             print(f"주의: CLAUDE_CONFIG_DIR 이 {active} 라서 Claude Code 는 방금 설치한 {claude} 를 읽지 않습니다. "
-                  f'python tools/claude_setup.py install --claude-dir "{active}" 로 다시 설치하고 settings.json 의 hook 경로를 그 폴더로 고치세요.')
+                  f'python tools/claude_setup.py install --claude-dir "{active}" 로 다시 설치하세요.')
         return
     path = claude / "settings.json"
     raw, data = load_settings(path)
@@ -221,8 +262,10 @@ def main():
     else:
         save(path, raw, dump(data), "settings.json")
     print("남은 것(필요하면 직접 지운다): "
-          f"{claude / 'hooks'}의 brain_common.py·brain-*.py·brain-*.log, {claude / 'skills'}의 inbox·init-project, "
-          f"{home / '.second-brain' / 'state'}(대기열·상태), "
+          f"{hook_dir}의 brain_common.py·brain-*.py·brain-*.log"
+          + (f"(옛 위치 {claude / 'hooks'} 의 brain*.py 도)" if old_hook_files(claude) else "")
+          + f", {claude / 'skills'}의 inbox·init-project, "
+          f"{sb_home / 'state'}(대기열·상태), "
           f"{claude / 'CLAUDE.md'}의 {BLOCK_START} ~ {BLOCK_END} 구역(승인한 규칙이 들어 있어 자동으로 지우지 않는다)")
     copies = [str(p) for p in skill_targets(claude, home, True, True) if p.is_dir()]
     if copies:  # remove 는 hook 등록만 뺀다. 스킬 사본은 Codex·Antigravity 것도 직접 지운다

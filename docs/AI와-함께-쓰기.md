@@ -21,7 +21,7 @@ AI는 볼트 일을 시작할 때마다 이 순서를 따른다.
 - [요청별로 AI가 실제로 하는 일](#요청별로-ai가-실제로-하는-일)
 - [다른 프로젝트 작업 중에 쓰기](#다른-프로젝트-작업-중에-쓰기)
 - [자동 루틴](#자동-루틴)
-- [자동 기록 (Claude Code hook)](#자동-기록-claude-code-hook)
+- [자동 기록 (hook)](#자동-기록-hook)
 - [sb.py 명령 참고](#sbpy-명령-참고)
 - [문제 해결](#문제-해결)
 
@@ -29,21 +29,34 @@ AI는 볼트 일을 시작할 때마다 이 순서를 따른다.
 
 저장소 폴더(`install.ps1`·`install.sh`가 있는 곳)에서 설치 스크립트를 실행한다. 저장소를 내려받고 그 폴더로 이동하는 방법은 [세컨드 브레인 만들기 > 2-2](세컨드-브레인-만들기.md#2-2-이-키트-설치)에 있다.
 
-| 에이전트 | Windows (PowerShell) | macOS / Linux | 설치 위치 |
-|---|---|---|---|
-| Claude Code | `powershell -ExecutionPolicy Bypass -File install.ps1` | `bash install.sh` | `~/.claude/skills/second-brain`과 [자동 기록](#자동-기록-claude-code-hook)(hook·`/inbox`·`/init-project`) |
-| Claude Code + Codex | `powershell -ExecutionPolicy Bypass -File install.ps1 -Codex` | `bash install.sh --codex` | 위 경로와 `~/.agents/skills/second-brain` |
-| Claude Code + Antigravity | `powershell -ExecutionPolicy Bypass -File install.ps1 -Antigravity` | `bash install.sh --antigravity` | 첫 줄 경로와 `~/.gemini/config/skills/second-brain` |
-| 셋 다 | `powershell -ExecutionPolicy Bypass -File install.ps1 -All` | `bash install.sh --all` | 위 세 경로 모두 |
+```powershell
+# Windows (PowerShell)
+powershell -ExecutionPolicy Bypass -File install.ps1
+```
+
+```bash
+# macOS / Linux
+bash install.sh
+```
+
+설치는 쓰는 에이전트(Claude Code·Codex), 볼트 위치, 일지·dream 요약에 쓸 도구와 모델, dream·일지에 넣을 대화를 차례로 묻고, 바뀔 파일을 보여 준 뒤 `진행할까요? [Y/n]`으로 승인을 받는다. 질문, 질문 없이 설치하는 옵션(`-Yes`·`--yes`, `-Agents`·`--agents` 등), 종료 코드는 [README의 설치](../README.md#설치)에 있다.
+
+| 고른 에이전트 | 설치되는 것 |
+|---|---|
+| Claude Code | `~/.claude/skills/`의 `second-brain`·`inbox`·`init-project`, `~/.claude/settings.json`의 hook 등록, 전역 `~/.claude/CLAUDE.md`의 brain 구역 |
+| Codex | `~/.agents/skills/`의 같은 세 스킬, `~/.codex/hooks.json`의 hook 등록, `~/.codex/AGENTS.md`의 brain 구역 |
+| 공통 | hook 파일 `~/.second-brain/hooks/`, 설정 `~/.second-brain/config.json`, 볼트의 규칙 원본 `99_System/배운 규칙.md`(옛 규칙을 옮길 때) |
+| Antigravity(`-Antigravity`·`--antigravity`, 또는 `~/.gemini`가 있으면 질문) | `~/.gemini/config/skills/second-brain`(스킬만) |
 
 - Claude Code는 `~/.claude/skills/` 아래 스킬을 모든 프로젝트에서 쓴다.
-- Codex는 사용자 스킬을 `~/.agents/skills/`에서 읽는다(Codex 공식 문서 기준). 예전 버전의 Codex나 이 키트의 예전 설치 스크립트는 `~/.codex/skills`를 썼을 수 있다. 설치 뒤 Codex의 스킬 목록에 보이지 않으면 Codex 공식 문서에서 지금 버전의 사용자 스킬 위치를 확인한다.
+- Codex는 사용자 스킬을 `~/.agents/skills/`에서 읽는다(Codex 공식 문서 기준). 예전 버전의 Codex나 이 키트의 예전 설치 스크립트는 `~/.codex/skills`를 썼을 수 있다. 설치 뒤 Codex의 스킬 목록에 보이지 않으면 Codex 공식 문서에서 지금 버전의 사용자 스킬 위치를 확인한다. `inbox`·`init-project`는 자동 선택을 꺼 두어(`agents/openai.yaml`) `$inbox`·`$init-project`로 부를 때만 돈다.
 - Antigravity는 사용자 스킬을 `~/.gemini/config/skills/`에서 읽는다. 이 위치는 Windows에서 Antigravity에 들어 있는 `migrate-workflows` 스킬 문서(전역 스킬 위치 `~/.gemini/config/skills/<이름>/SKILL.md`)로 확인했다. 버전이 바뀌어 스킬 목록에 보이지 않으면 Antigravity 문서에서 지금 위치를 확인한다.
-- Codex·Antigravity에는 `second-brain` 스킬만 복사한다. hook·`/inbox`·`/init-project`·`settings.json`·`CLAUDE.md` 변경은 Claude Code에만 한다. 설치 스크립트의 자동 시험은 Windows에서만 돌려 확인했다(macOS·Linux 분기는 자동 시험하지 않음).
+- Antigravity에는 `second-brain` 스킬만 복사한다. hook·`inbox`·`init-project`는 Claude Code와 Codex에 설치한다. 설치 질문 흐름은 자동 시험(가짜 홈 폴더)으로 확인하고, `install.sh`는 GitHub Actions의 Ubuntu·macOS에서 임시 홈 폴더 설치를 돌리도록 해 두었다. 실제 Mac에서 돌려 보지는 않았다.
 - `-ExecutionPolicy Bypass`는 그 한 번의 실행에만 적용되고 PC의 실행 정책 설정은 바꾸지 않는다.
-- 다시 실행해도 된다. 설치된 스킬·hook 파일만 새로 복사하고 개인 설정 폴더 `~/.second-brain/`은 건드리지 않는다. `~/.claude/settings.json`·`~/.claude/CLAUDE.md`는 고칠 것이 있을 때만 백업을 남기고 고친다([설치가 바꾸는 파일](#설치가-바꾸는-파일과-확인)). 키트를 새 버전으로 바꿀 때는 저장소를 갱신(`git pull` 또는 새 ZIP)한 뒤 설치 스크립트를 다시 실행한다.
+- 다시 실행해도 된다. 설치된 스킬·hook 파일을 새로 복사하고 이전 답(`config.json`)을 기본값으로 쓴다. `settings.json`·`hooks.json`·`CLAUDE.md`·`AGENTS.md`는 고칠 것이 있을 때만 백업을 남기고 고친다([설치가 바꾸는 파일](#설치가-바꾸는-파일과-확인)). 키트를 새 버전으로 바꿀 때는 저장소를 갱신(`git pull` 또는 새 ZIP)한 뒤 설치 스크립트를 다시 실행한다.
+- **Codex는 hook을 신뢰해야 돈다.** 설치한 뒤 Codex 앱에서 이 키트의 세션 시작 hook 두 개(`brain-lint-reminder.py`·`brain-dream.py`)를 한 번 신뢰한다. 신뢰를 묻는 창이 저절로 뜨지 않을 수 있고, 신뢰하기 전에는 아무 알림 없이 건너뛴다. CLI만으로 신뢰하는 방법은 아직 확인하지 못했다([Codex 세션](#codex-세션)).
 - **볼트 경로와 개인 설정은 한 곳에 있다.** `config.json`(볼트 경로)과 `local.md`(개인 설정)는 설치 위치와 관계없이 `~/.second-brain/`에 두고 Claude Code·Codex·Antigravity 설치가 함께 쓴다. 그래서 `init`이나 `setup`은 한 번만 하면 된다([개인 설정](#개인-설정-localmd와-configjson)).
-- **예전 버전에서 바꿀 때**: 예전 버전은 `config.json`·`local.md`를 설치된 스킬 폴더 안에 두었다. 지금 `sb.py`는 그 파일을 읽지 않으므로, 그 두 파일을 `~/.second-brain/`으로 옮기거나 `setup`을 다시 한 번 실행한다.
+- **예전 버전에서 바꿀 때**: 아주 예전 버전은 `config.json`·`local.md`를 설치된 스킬 폴더 안에 두었다. 지금 `sb.py`는 그 파일을 읽지 않으므로, 그 두 파일을 `~/.second-brain/`으로 옮기거나 `setup`을 다시 한 번 실행한다. hook을 `~/.claude/hooks/`에 두고 규칙을 전역 `CLAUDE.md`에 바로 쓰던 버전에서 바꾸면, 설치가 hook 등록을 `~/.second-brain/hooks/`로 옮기고 규칙을 볼트 원본으로 옮긴다([README의 배운 규칙 원본](../README.md#배운-규칙-원본)).
 
 ## 설치 확인
 
@@ -51,19 +64,21 @@ AI는 볼트 일을 시작할 때마다 이 순서를 따른다.
 
    ```powershell
    # Windows (PowerShell) — True가 나오면 된다
-   Test-Path "$HOME\.claude\skills\second-brain\SKILL.md"
-   Test-Path "$HOME\.agents\skills\second-brain\SKILL.md"    # -Codex·-All로 설치했을 때
-   Test-Path "$HOME\.gemini\config\skills\second-brain\SKILL.md"    # -Antigravity·-All로 설치했을 때
+   Test-Path "$HOME\.second-brain\hooks\brain-dream.py"    # hook(공통)
+   Test-Path "$HOME\.claude\skills\second-brain\SKILL.md"    # Claude Code에 설치했을 때
+   Test-Path "$HOME\.agents\skills\second-brain\SKILL.md"    # Codex에 설치했을 때
+   Test-Path "$HOME\.gemini\config\skills\second-brain\SKILL.md"    # Antigravity에 설치했을 때
    ```
 
    ```bash
    # macOS / Linux
-   ls ~/.claude/skills/second-brain/SKILL.md
-   ls ~/.agents/skills/second-brain/SKILL.md   # --codex·--all로 설치했을 때
-   ls ~/.gemini/config/skills/second-brain/SKILL.md   # --antigravity·--all로 설치했을 때
+   ls ~/.second-brain/hooks/brain-dream.py   # hook(공통)
+   ls ~/.claude/skills/second-brain/SKILL.md   # Claude Code에 설치했을 때
+   ls ~/.agents/skills/second-brain/SKILL.md   # Codex에 설치했을 때
+   ls ~/.gemini/config/skills/second-brain/SKILL.md   # Antigravity에 설치했을 때
    ```
 
-2. **보조 도구가 실행되는지**
+2. **보조 도구가 실행되는지** — Codex에만 설치했다면 경로의 `.claude`를 `.agents`로 바꾼다(이 문서의 다른 `sb.py` 명령도 같다).
 
    ```powershell
    # Windows (PowerShell)
@@ -84,9 +99,15 @@ AI는 볼트 일을 시작할 때마다 이 순서를 따른다.
    ```
 
 3. **에이전트가 스킬을 보는지**
-   - Claude Code: 새 세션에서 `/skills`를 실행하면 목록에 `second-brain`이 보인다. `/second-brain`으로 직접 부를 수도 있다.
-   - Codex: 버전에 따라 `/skills`로 목록을 보거나 `$`를 입력해 스킬을 고른다. 정확한 방법은 Codex 공식 문서를 따른다.
+   - Claude Code: 새 세션에서 `/skills`를 실행하면 목록에 `second-brain`이 보인다. `/second-brain`으로 직접 부를 수도 있다. `/inbox`·`/init-project`도 같은 목록에 있다.
+   - Codex: 버전에 따라 `/skills`로 목록을 보거나 `$`를 입력해 스킬을 고른다(`$inbox`, `$init-project`). 정확한 방법은 Codex 공식 문서를 따른다.
    - 어느 에이전트든(Antigravity 포함) "세컨드 브레인 볼트 위치 확인해줘"라고 말하면 AI가 `sb.py where`를 실행하고 결과를 알려 준다.
+
+4. **hook이 등록되고 도는지**
+   - Claude Code: `/hooks`에 `brain-lint-reminder.py`·`brain-dream.py`(SessionStart)와 `brain-journal.py`(SessionEnd)가 보인다.
+   - Codex: `~/.codex/hooks.json`의 `SessionStart`에 `brain-lint-reminder.py`·`brain-dream.py`가 든 그룹이 있다. Codex 앱에서 이 hook들을 신뢰해야 돈다([Codex 세션](#codex-세션)). 신뢰했는지는 [README의 설치](../README.md#설치)에 있는 `config.toml` 확인 명령으로 본다.
+   - 도는지는 일지로 본다([설치가 바꾸는 파일과 확인](#설치가-바꾸는-파일과-확인)의 **확인**). 안 돌면 손으로 한 번 돌려 본다: [README의 자동 기록](../README.md#자동-기록) "손으로 한 번 돌리기".
+   - 규칙 사본: `sb.py rules check`가 종료 코드 0으로 끝나면 사본이 원본과 같다(다르면 그 파일을 한 줄씩 출력하고 1로 끝난다). 원본이 아직 없으면 `배운 규칙 원본이 없습니다`가 나온다(옮길 옛 규칙이 없는 첫 설치면 정상이다).
 
 ## 볼트 연결
 
@@ -201,12 +222,12 @@ Dataview는 경로를 Obsidian 볼트 루트 기준으로 읽으므로, 스타�
 
 ## 개인 설정: local.md와 config.json
 
-둘 다 **`~/.second-brain/`** 폴더에 둔다. 스킬 설치 폴더 밖에 있어서 Claude Code와 Codex 설치가 같은 파일을 함께 쓰고, 설치 스크립트를 다시 실행해도 바뀌지 않는다. 개인 설정이라 공개 저장소에 올리지 않는다(실수로 저장소 안에 만들어도 올라가지 않게 `.gitignore`에 들어 있다).
+둘 다 **`~/.second-brain/`** 폴더에 둔다. 스킬 설치 폴더 밖에 있어서 Claude Code와 Codex 설치가 같은 파일을 함께 쓴다. 설치 스크립트를 다시 실행해도 `local.md`는 건드리지 않고, `config.json`에는 설치 답(`vault`·`agents`·`model_backend`·`model`, 필요할 때 대화 출처 키·`codex_exe`)만 합친다(다른 키는 그대로, 고치기 전에 `.bak-<날짜시각>`을 남긴다). 개인 설정이라 공개 저장소에 올리지 않는다(실수로 저장소 안에 만들어도 올라가지 않게 `.gitignore`에 들어 있다).
 
 | 파일 | 누가 읽나 | 무엇을 적나 |
 |---|---|---|
 | `local.md` | AI가 볼트 일을 시작할 때 | 다른 프로젝트 세션에서 볼트를 쓸 때 필요한 것: 태그 어휘, 기록 정책, 프로젝트 연결, 더 읽어도 되는 곳 |
-| `config.json` | `sb.py` | 볼트 경로, 폴더 이름, 열지 않을 폴더, 링크를 함께 찾을 볼트 밖 폴더, 외부 원본 경로, 시간대 |
+| `config.json` | `sb.py`, 자동 기록 hook, 설치 | 볼트 경로, 폴더 이름, 열지 않을 폴더, 링크를 함께 찾을 볼트 밖 폴더, 외부 원본 경로, 시간대, 에이전트·요약 도구·대화 출처([아래 키 표](#configjson)) |
 
 볼트 규칙 자체(폴더 구조, 노트 형식, 반복 작업 절차)는 볼트의 `AGENTS.md`에 둔다. `local.md`에 규칙을 복사하지 않는다.
 
@@ -249,7 +270,7 @@ mkdir -p ~/.second-brain
 
 ### config.json
 
-`init`·`setup`이 `"vault"`를 저장하며 `~/.second-brain/config.json`을 만든다. 나머지 키는 필요할 때 직접 넣는다.
+`init`·`setup`이 `"vault"`를 저장하며 `~/.second-brain/config.json`을 만든다. 설치 스크립트는 답한 값(`vault`·`agents`·`model_backend`·`model`, 필요할 때 `dream_sources`·`journal_sources`·`codex_exe`)을 같은 파일에 합친다. 나머지 키는 필요할 때 직접 넣는다.
 
 - **인코딩**: UTF-8로 저장한다(메모장 등이 붙이는 BOM이 있어도 된다). UTF-16이나 ANSI(한국어 Windows의 CP949 등)로 저장하면 `sb.py`가 `설정 파일을 UTF-8로 다시 저장하세요(PowerShell Out-File·Set-Content 기본값은 UTF-8이 아님): <경로>`를 출력하고 멈춘다. 메시지에 나온 파일을 인코딩을 고를 수 있는 편집기로 열어 UTF-8로 다시 저장한다.
 - **형식**: JSON 형식이 틀리면 `설정 파일 형식 오류: <경로> (<틀린 위치>)`를 출력하고 멈춘다. 쉼표·따옴표를 고친 뒤 다시 실행한다.
@@ -270,7 +291,12 @@ mkdir -p ~/.second-brain
   },
   "utc_offset": 9,
   "journal_exclude": ["D:/Private"],
-  "journal_sources": ["claude", "codex"]
+  "agents": ["claude", "codex"],
+  "dream_sources": ["claude", "codex"],
+  "journal_sources": ["claude", "codex"],
+  "model_backend": "claude",
+  "model": "haiku",
+  "codex_exe": "C:/Tools/codex/codex.exe"
 }
 ```
 
@@ -282,8 +308,13 @@ mkdir -p ~/.second-brain
 | `read_outside` | 내용 읽기를 허용한 볼트 밖 폴더(볼트 기준, 예: `"../업무 일지"`). `backlinks` 검색, 명시한 외부 파일의 `lint` 점검, 연결된 외부 공유 템플릿의 `render`에 쓰인다. Obsidian 루트의 파일 이름만 색인하는 작업에는 이 허용이 필요 없다. 별칭과 실제 경로 어느 쪽으로 지정해도 같은 읽기 경계를 적용한다([볼트 루트가 더 위에 있을 때](#obsidian-볼트-루트가-더-위에-있을-때)) |
 | `today_sources` | `sb.py today`가 같이 보여 줄 외부 원본 파일. `"이름": "경로 패턴"` |
 | `utc_offset` | UTC 기준 시차(시간). 기본 9(한국 시간). 오늘 날짜와 `created` 시각, hook이 쓰는 세션 일지의 날짜·시각에 쓴다 |
-| `journal_exclude` | 세션 일지·dream에서 뺄 작업 폴더(경로 조각 목록). 그 폴더에서 연 Claude Code·Codex 세션은 요약하지도, 모델로 보내지도 않는다([자동 기록](#자동-기록-claude-code-hook)) |
-| `journal_sources` | 세션 일지에 남길 도구. 기본 `["claude", "codex"]`라 적지 않아도 Codex 세션이 일지에 들어간다. Codex 세션을 빼려면 `["claude"]`로 적는다([Codex 세션](#codex-세션)). dream 제안은 이 값과 관계없이 Claude Code 대화만 본다 |
+| `journal_exclude` | 세션 일지·dream에서 뺄 작업 폴더(경로 조각 목록). 그 폴더에서 연 Claude Code·Codex 세션은 요약하지도, 모델로 보내지도 않는다([자동 기록](#자동-기록-hook)) |
+| `agents` | 이 PC에 설치한 에이전트(`claude`·`codex`, 설치가 적는다). 키가 없으면 `["claude"]`. `sb.py rules sync`가 사본을 쓸 지침 파일도 이 값으로 정한다 |
+| `dream_sources` | dream이 볼 대화. 키가 없으면 `agents`와 같다. 설치는 고른 대화가 `agents`와 다를 때만 적는다(이미 적어 둔 목록은 아래 `journal_sources`처럼 유지된다) |
+| `journal_sources` | 세션 일지에 남길 대화. 키가 없으면 `["claude", "codex"]`. 설치는 이 값과 다를 때만 적는다: Claude Code만 설치하면 `["claude"]`(Codex 세션은 일지에 들어가지 않는다), Codex만 설치하면 `["codex"]`(Claude Code 기록이 Codex 요약으로 가지 않게), 둘 다면 적지 않는다. `[]`이면 일지를 남기지 않는다. 이미 적어 둔 목록은 다시 설치해도 고른 에이전트 안에서 유지되고, 이번에 새로 고른 에이전트만 덧붙는다([Codex 세션](#codex-세션)) |
+| `model_backend` | 일지·dream 요약에 쓸 도구: `claude`(기본, `claude -p`) 또는 `codex`(`codex exec`) |
+| `model` | 요약 모델 이름. `claude`면 기본 `haiku`, `codex`면 기본값이 없어 설치 때 고른다(`~/.codex/models_cache.json` 목록) |
+| `codex_exe` | `codex` 실행 파일 경로. 없으면 PATH의 `codex`, Windows는 Codex 앱 설치 폴더(`%LOCALAPPDATA%\OpenAI\Codex\bin\<버전>\codex.exe`)의 가장 최근 것을 쓴다. 설치가 앱 폴더에서 찾았을 때 적는다. macOS 앱 안의 실행 파일은 자동으로 찾지 않으니 터미널 `codex`가 없으면 직접 적는다 |
 
 알아 둘 점:
 
@@ -397,67 +428,87 @@ cron은 터미널과 PATH가 달라 `claude`를 못 찾을 수 있으니 실행 
 
 **안전하게 시작하기**: 처음 몇 번은 같은 명령을 터미널에서 직접 실행해 결과를 확인한다. 루틴이 고치는 파일 범위를 넓히지 않는다. 볼트를 git으로 백업하고 있으면 문제가 생겨도 되돌리기 쉽다. 루틴에서 git commit·push는 시키지 않는다.
 
-## 자동 기록 (Claude Code hook)
+## 자동 기록 (hook)
 
-설치 스크립트는 Claude Code에 hook 세 개와 직접 부르는 스킬 두 개(`/inbox`, `/init-project`)를 함께 설치한다. Codex·Antigravity에는 hook이 없고 볼트 `AGENTS.md` 규칙만 쓴다. 다만 Codex 세션은 Claude Code hook이 읽어 같은 세션 일지에 넣는다(기본으로 켜져 있다, [Codex 세션](#codex-세션)).
+설치 스크립트는 고른 에이전트에 hook과 직접 부르는 스킬 두 개(Claude Code `/inbox`·`/init-project`, Codex `$inbox`·`$init-project`)를 함께 설치한다. hook 파일은 `~/.second-brain/hooks/`에 한 벌 두고, Claude Code `~/.claude/settings.json`과 Codex `~/.codex/hooks.json`이 같이 가리킨다. Antigravity에는 hook이 없고 볼트 `AGENTS.md` 규칙만 쓴다.
 
-| hook (이벤트) | 하는 일 | 쓰는 곳 |
-|---|---|---|
-| `brain-journal.py` (SessionEnd) | 끝난 세션에서 한 일을 한 줄로 요약한다. 이어서 연 세션은 늘어난 부분만 본다 | `10_Daily/Journal/YYYY-MM-DD 세션.md`에 `- HH:MM [프로젝트] 요약`(`[프로젝트]`는 작업 폴더 이름. Codex 세션은 `[codex·폴더]`) |
-| `brain-dream.py` (SessionStart) | 1시간마다: SessionEnd가 오지 않은 채 30분 넘게 조용한 세션과 Codex 세션을 따라잡아 일지에 붙인다. 하루 한 번: 지난 실행 뒤(최대 7일) 대화에서 사용자의 교정·선호를 골라 규칙 **제안**을 만든다. 7일마다: dream으로 들어간 규칙이 5개 이상이면 합치기·고치기·빼기 제안을 만든다. 매번: 색인을 다시 만든다(바뀐 게 있을 때만 쓴다) | `10_Daily/Journal/`(따라잡은 일지), `00_Inbox/YYYY-MM-DD dream 규칙 제안.md`(`type: dream`), `99_System/색인.md` |
-| `brain-lint-reminder.py` (SessionStart) | 필요할 때만 세션 맥락에 `[brain] ...` 안내 줄을 넣는다(종류마다 하루 한 번): dream 제안 대기, 점검 결과(`type: check`)의 `## 결정 대기`에 남은 항목(`→ 보류` 제외), 마지막 점검이 7일 넘음(남은 점검 결과가 있으면 그것부터 처리하라고 덧붙임), CLI 로그인 풀림, 일지 대기열이 2일 넘게 막힘, 볼트를 찾지 못하거나 `config.json`·일지 상태 파일이 깨짐. 무인 세션(헤드리스·예약 작업)에서는 아무것도 하지 않는다 | (볼트에 쓰지 않음) |
+| hook (이벤트) | 등록하는 곳 | 하는 일 | 쓰는 곳 |
+|---|---|---|---|
+| `brain-journal.py` (SessionEnd) | Claude Code | 끝난 세션에서 한 일을 한 줄로 요약한다. 이어서 연 세션은 늘어난 부분만 본다 | `10_Daily/Journal/YYYY-MM-DD 세션.md`에 `- HH:MM [프로젝트] 요약`(`[프로젝트]`는 작업 폴더 이름. Codex 세션은 `[codex·폴더]`) |
+| `brain-dream.py` (SessionStart) | Claude Code·Codex | 1시간마다: SessionEnd가 오지 않은 채 30분 넘게 조용한 Claude Code 세션과 Codex 세션을 따라잡아 일지에 붙인다(`journal_sources`). 하루 한 번: 지난 실행 뒤(최대 7일) 대화에서 사용자의 교정·선호를 골라 규칙 **제안**을 만든다(`dream_sources`). 7일마다: 규칙 원본의 규칙이 5개 이상이면 합치기·고치기·빼기 제안을 만든다. 이 작업이 돌 때마다(따라잡기·대기열·dream 중 할 일이 있을 때. 없으면 바로 끝난다): 색인을 다시 만든다(바뀐 게 있을 때만 쓴다) | `10_Daily/Journal/`(따라잡은 일지), `00_Inbox/YYYY-MM-DD dream 규칙 제안.md`(`type: dream`), `99_System/색인.md` |
+| `brain-lint-reminder.py` (SessionStart) | Claude Code·Codex | 필요할 때만 세션 맥락에 `[brain] ...` 안내 줄을 넣는다(종류마다 하루 한 번): dream 제안 대기, 점검 결과(`type: check`)의 `## 결정 대기`에 남은 항목(`→ 보류` 제외), 마지막 점검이 7일 넘음(남은 점검 결과가 있으면 그것부터 처리하라고 덧붙임), 요약 CLI 로그인 풀림, 일지 대기열이 2일 넘게 막힘, 볼트를 찾지 못하거나 `config.json`·일지 상태 파일이 깨짐. 매번 `sb.py rules check --fix`로 규칙 사본이 원본과 같은지 보고, 다르면 원본대로 맞춘 뒤 한 줄로 알린다. Claude Code의 무인 세션(헤드리스·예약 작업)에서는 아무것도 하지 않는다. Codex `codex exec` 루틴은 가려내지 못한다(Codex가 `exec`에서도 세션 시작 hook을 돌리는지는 확인하지 못했다. 돌린다면 아침 루틴이 그날의 '하루 한 번' 안내를 먼저 써 버린다) | 규칙 사본(다를 때만) |
 
-hook은 세션 시작·종료를 막지 않도록 곧바로 끝나고, 요약은 떼어 낸 백그라운드 프로세스가 한다. 여러 세션이 동시에 끝나도 파일 잠금으로 겹치지 않는다.
+hook은 세션 시작·종료를 막지 않도록 곧바로 끝나고, 요약은 떼어 낸 백그라운드 프로세스가 한다. 여러 세션이 동시에 끝나도 파일 잠금으로 겹치지 않는다. Claude Code와 Codex가 같은 상태·잠금(`~/.second-brain/state/`)을 쓰므로 dream은 두 에이전트를 합쳐 하루 한 번 돈다.
 
-**요약에는 터미널 `claude` CLI 로그인이 필요하다.** 요약은 `claude -p --model haiku`를 도구 없이(`--tools ""`, `--safe-mode`) 부른다. 데스크톱 앱이나 IDE에서만 로그인했다면 터미널에서 한 번 로그인한다.
+**요약 도구와 로그인**: 요약은 `config.json`의 `model_backend`로 고른 도구 하나로 한다(설치 때 고른다).
+
+- `claude`(Claude Code를 설치하면 기본): `claude -p --model <model>`(기본 `haiku`)을 도구 없이(`--tools ""`, `--safe-mode`) 부른다. 터미널에서 Claude Code에 로그인해 쓰고 있으면 따로 할 것이 없다. 데스크톱 앱이나 IDE에서만 로그인했다면 터미널에서 `claude auth login`을 한 번 한다.
+- `codex`(Codex만 설치하면 기본): `codex exec -m <model> -s read-only --ephemeral --skip-git-repo-check --ignore-user-config --ignore-rules`를 빈 임시 폴더에서 부르고, 지시와 발췌는 표준 입력으로만 넘긴다. `--ephemeral`이라 이 실행은 Codex 기록에 남지 않아 다시 일지로 모이지 않는다. `--ignore-user-config`라 `~/.codex/config.toml`(MCP 서버, 다른 도구 hook의 신뢰 기록, 모델 제공자 설정)을 읽지 않고, `--ignore-rules`라 실행 규칙(`.rules`) 파일도 읽지 않는다. 로그인은 그대로 `CODEX_HOME`의 것을 쓴다(`codex exec --help`). 남은 위험: 이 실행은 도구를 쓰는 Codex 에이전트라서, 대화 발췌에 섞인 지시를 따라 이 PC의 파일을 읽기 전용으로 읽어 요약에 넣을 수 있다. 일지 줄과 dream 제안은 볼트에 쓰기 직전에 비밀정보 패턴을 가리지만, 패턴에 맞지 않는 내용은 남는다. 모델 기본값은 없어서 설치 때 고른 `model`을 쓴다. Codex 앱이나 CLI에 로그인해 두었으면 대개 따로 할 것이 없다(앱 로그인을 이 실행이 같이 쓰는지는 아직 실측하지 못했다). 로그인이 필요하다고 나오면 `codex login`을 한다. 실행 파일은 `config.json`의 `codex_exe` > PATH의 `codex` > (Windows) Codex 앱 설치 폴더의 가장 최근 것 순으로 찾는다.
+- 고른 요약 도구의 명령(`claude` 또는 `codex`)을 찾지 못하면 설치 끝에 `실패:` 줄로 알리고 종료 코드 3으로 끝난다(요약이 돌지 않으므로).
 
 ```bash
-claude auth login
+claude auth login   # 요약 도구가 claude이고 터미널에서 로그인한 적이 없을 때
+codex login         # 요약 도구가 codex이고 로그인이 필요하다고 나올 때
+```
+
+```powershell
+# Windows에서 터미널에 codex 명령이 없을 때(Codex 앱만 쓸 때): 설치가 config.json에 적어 둔 앱의 실행 파일로 로그인
+& (Get-Content "$HOME\.second-brain\config.json" -Raw -Encoding UTF8 | ConvertFrom-Json).codex_exe login
 ```
 
 로그인 전이거나 사용량 한도·네트워크 오류가 나거나 Drive·Obsidian이 일지 파일을 잡고 있으면 항목을 대기열(`~/.second-brain/state/queue/`)에 남겨 두었다가 다음 세션 시작 때 다시 처리한다. 볼트 파일은 임시 파일에 다 쓴 뒤 교체하므로 도중에 멈춰도 잘리지 않는다. 7일 넘게 처리하지 못한 항목은 대기열에서 뺀다(원본 대화 기록은 `~/.claude/projects/`, Codex는 `~/.codex`에 그대로 있다). 로그인이 풀려 있으면 `[brain]` 줄이 알려 준다.
 
-**모델로 보내는 것**: 일지는 그 세션에서 사람이 친 말과 Claude의 글만(도구 호출·결과, `system-reminder`, 하위 에이전트 알림 제외) 마지막 20KB까지 보낸다. dream은 지난 실행 뒤(최대 7일) 사용자 말마다 바로 앞 Claude 답 끝 300자를 붙인 발췌를 보낸다. 발췌는 오래된 것부터 120KB 묶음으로 나눠, 한 번 실행에 3묶음까지 묶음마다 haiku를 한 번 부른다. 제안이 5개 차면 멈추고, 남은 발췌는 다음 실행이 이어서 본다. 호출마다 전역 `CLAUDE.md`, `30_Areas/나의 판단 방식.md`, 관련 프로젝트의 Claude 메모리 목록, 최근 30일 dream 제안의 규칙과 사용자 정정 줄도 함께 간다. 보내기 전에 비밀번호·토큰·접속 문자열·카드번호·주민등록번호·전화번호로 보이는 문자열을 `[비밀정보 제거됨]`으로 바꾼다. 7일마다 하는 정리 제안은 dream으로 들어간 규칙 줄만 보낸다. 로그인한 Claude 계정의 사용량(세션마다 haiku 한 번, dream은 하루 한 번 실행에 최대 3번, 정리 제안은 7일마다 한 번)을 쓴다. 일시 오류로 멈춘 dream은 1시간 뒤 세션 시작 때 이어서 돈다. Codex 세션도 같은 방식으로 사용자 말과 Codex 답만 보낸다([Codex 세션](#codex-세션)).
+**모델로 보내는 것**: 일지는 그 세션에서 사람이 친 말과 AI의 글만(도구 호출·결과, `system-reminder`, 하위 에이전트 알림 제외) 마지막 20KB까지 보낸다. dream은 지난 실행 뒤(최대 7일) 사용자 말마다 바로 앞 AI 답 끝 300자를 붙인 발췌를 보낸다(Codex 대화의 발췌는 머리에 `(Codex)`가 붙는다). 발췌는 오래된 것부터 120KB 묶음으로 나눠, 한 번 실행에 3묶음까지 묶음마다 요약 모델을 한 번 부른다. 제안이 5개 차면 멈추고, 남은 발췌는 다음 실행이 이어서 본다. 호출마다 현재 규칙(규칙 원본의 목록과 전역 `CLAUDE.md`·Codex `AGENTS.md`의 규칙 구역 밖 내용. 원본이 아직 없으면 `CLAUDE.md` 전체), `30_Areas/나의 판단 방식.md`, 관련 프로젝트의 Claude 메모리 목록, 최근 30일 dream 제안의 규칙과 사용자 정정 줄도 함께 간다. 보내기 전에 비밀번호·토큰·접속 문자열·카드번호·주민등록번호·전화번호로 보이는 문자열을 `[비밀정보 제거됨]`으로 바꾼다. 7일마다 하는 정리 제안은 규칙 원본의 규칙 줄만 보낸다. 요약 도구 계정의 사용량(세션마다 한 번, dream은 하루 한 번 실행에 최대 3번, 정리 제안은 7일마다 한 번)을 쓴다: `claude`는 내 Claude 계정(Anthropic), `codex`는 내 Codex 계정(OpenAI)이다. 일시 오류로 멈춘 dream은 1시간 뒤 세션 시작 때 이어서 돈다.
 
-**빠지는 세션**: 에이전트 scratchpad·임시 폴더 세션, 예약 작업으로 실행된 세션, 새 대화가 1KB 미만인 세션, `config.json`의 `journal_exclude`에 적은 폴더의 세션. Codex는 여기에 더해 `codex exec`·하위 에이전트 세션을 모으지 않는다. 따라잡기는 Claude Code·Codex 모두 마지막 말이 7일보다 오래된 세션을 소급해 남기지 않는다(기록 파일은 대화 없이 열어 보기만 해도 수정 시각이 바뀌기 때문). Codex 세션은 끝날 때 알려 주는 hook이 없어서, Claude Code 세션을 시작할 때 따라잡는다(1시간에 한 번까지, 30분 넘게 조용한 세션만). 세션 일지와 dream 제안은 볼트 노트라 볼트를 git 등으로 백업하면 함께 올라간다. 올리고 싶지 않은 작업 폴더(예: 개인 문서 폴더)는 `journal_exclude`에 넣는다.
+**빠지는 세션**: 에이전트 scratchpad·임시 폴더 세션, 예약 작업으로 실행된 세션, 새 대화가 1KB 미만인 세션, `config.json`의 `journal_exclude`에 적은 폴더의 세션, `journal_sources`·`dream_sources`에 없는 에이전트의 세션. Codex는 여기에 더해 `codex exec`(이 키트의 요약 실행 포함)·하위 에이전트 세션을 모으지 않는다. 따라잡기는 Claude Code·Codex 모두 마지막 말이 7일보다 오래된 세션을 소급해 남기지 않는다(기록 파일은 대화 없이 열어 보기만 해도 수정 시각이 바뀌기 때문). Codex 세션은 끝날 때 요약하지 않고 다음 세션을 시작할 때 따라잡는다(1시간에 한 번까지, 30분 넘게 조용한 세션만). 세션 일지와 dream 제안은 볼트 노트라 볼트를 git 등으로 백업하면 함께 올라간다. 올리고 싶지 않은 작업 폴더(예: 개인 문서 폴더)는 `journal_exclude`에 넣는다.
 
-**승인한 것만 규칙이 된다**: dream 제안은 `/inbox`에서 번호별로 승인한 것만 전역 `~/.claude/CLAUDE.md`의 `# 배운 규칙 (dream)`(`<!-- brain:start -->` 구역 안, 최대 30줄, 줄마다 `[Lnn]`) 또는 그 프로젝트의 Claude 메모리(`~/.claude/projects/<폴더>/memory/`)에 들어간다. 무인 루틴과 다른 에이전트는 dream 파일을 건드리지 않는다(`AGENTS.md` "인박스 정리" 4번).
+**승인한 것만 규칙이 된다**: dream 제안은 `/inbox`(Codex는 `$inbox`)에서 번호별로 승인한 것만 규칙 원본 `99_System/배운 규칙.md`(전역 최대 30줄, 줄마다 `[Lnn]`, 프로젝트 규칙은 `[Pnn]`)에 들어간다. `sb.py rules sync`가 전역 `~/.claude/CLAUDE.md`·Codex `~/.codex/AGENTS.md`의 규칙 구역(`<!-- brain:rules:start -->` ~ `<!-- brain:rules:end -->`)과 Claude 프로젝트 메모리(`~/.claude/projects/<폴더>/memory/`)에 사본을 만든다([README의 배운 규칙 원본](../README.md#배운-규칙-원본)). "기억해"로 준 작업 규칙도 `sb.py rules add`로 같은 원본에 들어간다. 무인 루틴과 다른 에이전트는 dream 파일을 건드리지 않는다(`AGENTS.md` "인박스 정리" 4번).
 
 ### Codex 세션
 
-Codex를 쓰면 Codex 세션도 기본으로 세션 일지에 들어간다(`config.json`의 `journal_sources` 기본값이 `["claude", "codex"]`). Claude Code hook만 설치돼 있으면 되고, Codex 쪽에 따로 설치할 것은 없다.
+설치 때 Codex를 고르면 Codex에도 세션 시작 hook 두 개(`brain-lint-reminder.py`·`brain-dream.py`)가 등록되고, Codex 대화도 일지와 dream에 들어간다(`journal_sources`·`dream_sources`에 `codex`가 있을 때. Codex를 고르면 기본으로 들어간다).
 
-- **읽는 곳**: `CODEX_HOME`(기본 `~/.codex`)의 `state_5.sqlite`에서 스레드 목록(`threads`)을 읽기 전용으로 보고, 각 스레드의 대화 기록(rollout) 파일을 읽는다. Codex 파일은 고치지 않는다. VS Code·CLI에서 연 스레드(`source`가 `vscode`·`cli`)만 보고, `codex exec`와 하위 에이전트(`agent_role`이 있는 스레드)는 뺀다.
-- **보내는 것**: 사용자 말과 Codex 답만 쓴다. Codex가 대화에 끼워 넣는 맥락(`AGENTS.md` 지시, `environment_context` 등)은 뺀다. Claude Code 세션과 같은 비밀정보 가리기를 거쳐 마지막 20KB까지 내 Claude 계정의 haiku로 보낸다.
-- **언제**: Codex에는 세션이 끝날 때 부르는 hook이 없다. 다음 Claude Code 세션을 시작할 때 `brain-dream.py`가 따라잡는다(1시간에 한 번까지, 최근 7일 안에 바뀌고 마지막 말도 7일 안이며 30분 넘게 조용한 세션만).
-- **일지 줄**: `- HH:MM [codex·폴더] 요약`. `폴더`는 그 Codex 세션의 작업 폴더 이름이다. 일지 파일 머리말은 "세션 일지 hook 이 남기는 자동 일지다(Claude Code 는 세션이 끝날 때, Codex 는 다음 Claude Code 세션을 시작할 때 한 줄씩)"로 적힌다.
-- **dream은 보지 않는다**: 규칙 제안은 Claude Code 대화에서만 고른다.
-- **끄기**: `~/.second-brain/config.json`에 `"journal_sources": ["claude"]`를 적는다. 특정 폴더의 Codex 세션만 빼려면 `journal_exclude`에 적는다.
-- **확인**: Codex에서 대화하고 30분 넘게 지난 뒤 Claude Code 세션을 새로 연다. 1분쯤 뒤 그날 일지에 `[codex·폴더]` 줄이 생기면 된다. 생기지 않으면 `~/.claude/hooks/brain-dream.log`에서 `따라잡기`·`Codex`가 든 줄을 본다.
+- **hook 신뢰**: Codex는 사용자가 신뢰한 hook만 실행한다. 설치한 뒤 Codex 앱에서 이 키트의 hook 두 개를 한 번 신뢰한다. 신뢰를 묻는 창이 저절로 뜨지 않을 수 있고, 신뢰하기 전에는 아무 알림 없이 건너뛴다. CLI만으로 신뢰하는 방법은 확인하지 못했다(시험한 CLI 0.171.0에는 hook 신뢰 명령이 없었다). CLI만 쓰면 Codex 쪽 hook이 돌지 않을 수 있고, Claude Code도 설치했으면 Codex 대화는 Claude Code 세션을 시작할 때 따라잡힌다. 신뢰했는지 보는 명령은 [README의 설치](../README.md#설치)에 있다. 신뢰는 hook 명령 문자열과 `hooks.json` 안의 순서에 묶여 있어서, 다시 설치해 명령이 바뀌면(Python 명령을 바꾼 경우 등, 설치 끝에 안내가 나온다) 다시 신뢰한다. 그래서 설치는 이 키트의 그룹을 `SessionStart` 목록 끝에 덧붙이고 다른 도구의 그룹 앞에 넣지 않는다. 신뢰 기록은 Codex가 `~/.codex/config.toml`에 쓰고 키트는 이 파일을 고치지 않는다(시험한 Windows PC에서는 `[hooks.state.'<hooks.json 경로>:session_start:<그룹 번호>:<handler 번호>']` 항목으로 보였다).
+- **버전**: 시험한 Codex는 CLI 0.171.0(알파)와 데스크톱 앱 26.1120이다. `codex --version`이 0.171.0보다 낮으면 설치 끝에 경고만 하고 막지는 않는다.
+- **읽는 곳**: `CODEX_HOME`(기본 `~/.codex`)의 `state_5.sqlite`에서 스레드 목록(`threads`)을 읽기 전용으로 보고, 각 스레드의 대화 기록(rollout) 파일을 읽는다. Codex 파일은 고치지 않는다. 데스크톱 앱·VS Code·CLI에서 연 스레드(`source`가 `vscode`·`cli`)만 보고, `codex exec`와 하위 에이전트(`agent_role`이 있는 스레드)는 뺀다.
+- **보내는 것**: 사용자 말과 Codex 답만 쓴다. Codex가 대화에 끼워 넣는 맥락(`AGENTS.md` 지시, `environment_context` 등)은 뺀다. Claude Code 세션과 같은 비밀정보 가리기를 거쳐 일지는 마지막 20KB까지, dream은 발췌로 요약 도구에 보낸다.
+- **언제**: Codex 세션이 끝날 때는 요약하지 않는다(Codex의 SessionEnd hook은 1~3초 안에 끝나야 한다). 다음 세션(Claude Code·Codex 어느 쪽이든)을 시작할 때 `brain-dream.py`가 따라잡는다(1시간에 한 번까지, 최근 7일 안에 바뀌고 마지막 말도 7일 안이며 30분 넘게 조용한 세션만).
+- **일지 줄**: `- HH:MM [codex·폴더] 요약`. `폴더`는 그 Codex 세션의 작업 폴더 이름이다.
+- **끄기**: 설치를 다시 실행해 dream·일지 대화 질문에서 `codex`를 빼거나, `~/.second-brain/config.json`의 `journal_sources`·`dream_sources`에서 `codex`를 지운다(예: `"journal_sources": ["claude"]`). 특정 폴더의 세션만 빼려면 `journal_exclude`에 적는다. Claude Code만 설치하면 Codex 세션은 일지·dream에 들어가지 않는다(예전 버전은 Claude Code만 설치해도 Codex 세션을 일지에 넣었다).
+- **확인**: Codex에서 대화하고 30분 넘게 지난 뒤 새 대화(Codex나 Claude Code)를 연다. 1분쯤 뒤 그날 일지에 `[codex·폴더]` 줄이 생기면 된다. 생기지 않으면 Codex에서 hook 신뢰를 먼저 확인하고, `~/.second-brain/hooks/brain-dream.log`에서 `따라잡기`·`Codex`가 든 줄을 본다. 손으로 한 번 돌리는 명령은 [README의 자동 기록](../README.md#자동-기록)에 있다.
 
-### /inbox와 /init-project
+### /inbox와 /init-project (Codex는 $inbox, $init-project)
 
-AI가 알아서 부르지 않고, 내가 직접 부르는 Claude Code 스킬이다.
+AI가 알아서 부르지 않고 내가 직접 부르는 스킬이다. Claude Code는 `~/.claude/skills/`, Codex는 `~/.agents/skills/`에 같은 스킬이 들어간다(Codex는 자동 선택을 꺼 두어 이름으로 부를 때만 돈다).
 
 | 명령 | 하는 일 |
 |---|---|
-| `/inbox` | 인박스를 나와 함께 정리한다. 일반 메모는 같은 주제 노트에 합치거나 맞는 폴더로 옮기고(`AGENTS.md` "인박스 정리"), dream 제안은 표로 보여 준 뒤 "전부 / 번호 / 없음"으로 승인받아 반영한다. 반영 결과는 dream 파일 끝에 적고, 보류가 없으면 파일을 `90_Archive/`로 옮긴다. 점검 결과는 `## 결정 대기` 항목을 묶음별로 보여 주고 항목 ID로 답한 것만 볼트에 반영해 `- [x] … → 결정: 내용 (날짜)`로 바꾼다. 항목마다 적힌 추천을 그대로 받으려면 `추천대로: A2, A4, C1`처럼 ID를 나열한다(나열하지 않은 항목은 그대로 두고, ID 없는 "좋아"는 다시 묻는다). "보류"로 둔 항목은 `- [ ]`로 남지만 결정 대기 알림에서 빠지고 다음 점검이 이어받는다. 남은 `- [ ]`가 없으면 `90_Archive/`로 옮긴다 |
-| `/inbox 같이` | 자료마다 고치기 전에 핵심 2~3줄과 고칠 노트 목록을 보여 주고 무엇을 강조할지 묻는다 |
-| `/init-project [경로]` | 코드 저장소를 읽기만 하고 `40_Resources/저장소/<저장소 이름>.md`를 만들거나 갱신한다(개요·위치·스택·기능·구조와 흐름·현재 상태·주요 결정·다음 할 일). 별도 하위 에이전트(sonnet)로 돈다. `area`는 `local.md` "저장소 노트"의 회사 프로젝트 폴더 기준으로 정한다. `.env`·키 파일처럼 비밀이 든 파일은 열지 않는다 |
+| `/inbox` (`$inbox`) | 인박스를 나와 함께 정리한다. 일반 메모는 같은 주제 노트에 합치거나 맞는 폴더로 옮기고(`AGENTS.md` "인박스 정리"), dream 제안은 표로 보여 준 뒤 "전부 / 번호 / 없음"으로 승인받아 규칙 원본 `99_System/배운 규칙.md`에 반영하고 `sb.py rules sync`로 사본을 맞춘다(추가는 `sb.py rules add`). 반영 결과는 dream 파일 끝에 적고, 보류가 없으면 파일을 `90_Archive/`로 옮긴다. 점검 결과는 `## 결정 대기` 항목을 묶음별로 보여 주고 항목 ID로 답한 것만 볼트에 반영해 `- [x] … → 결정: 내용 (날짜)`로 바꾼다. 항목마다 적힌 추천을 그대로 받으려면 `추천대로: A2, A4, C1`처럼 ID를 나열한다(나열하지 않은 항목은 그대로 두고, ID 없는 "좋아"는 다시 묻는다). "보류"로 둔 항목은 `- [ ]`로 남지만 결정 대기 알림에서 빠지고 다음 점검이 이어받는다. 남은 `- [ ]`가 없으면 `90_Archive/`로 옮긴다 |
+| `/inbox 같이` (`$inbox 같이`) | 자료마다 고치기 전에 핵심 2~3줄과 고칠 노트 목록을 보여 주고 무엇을 강조할지 묻는다 |
+| `/init-project [경로]` (`$init-project [경로]`) | 코드 저장소를 읽기만 하고 `40_Resources/저장소/<저장소 이름>.md`를 만들거나 갱신한다(개요·위치·스택·기능·구조와 흐름·현재 상태·주요 결정·다음 할 일). Claude Code에서는 별도 하위 에이전트(sonnet)로 돈다. `area`는 `local.md` "저장소 노트"의 회사 프로젝트 폴더 기준으로 정한다. `.env`·키 파일처럼 비밀이 든 파일은 열지 않는다 |
 
 ### 설치가 바꾸는 파일과 확인
 
-- `~/.claude/hooks/`: `brain_common.py`, `brain-journal.py`, `brain-dream.py`, `brain-lint-reminder.py`. 실행 기록은 같은 폴더의 `brain-*.log`다.
-- `~/.claude/skills/inbox/`, `~/.claude/skills/init-project/`.
-- `~/.claude/settings.json`: `hooks`의 `SessionStart`(lint-reminder → dream)와 `SessionEnd`(journal)에 그룹을 하나씩 더한다(`python "$HOME/.claude/hooks/<이름>.py"`, timeout 10초. `install.sh`는 `python3`가 되면 `python3`). 같은 등록이 이미 있으면 건드리지 않고, 예전 등록이 겹쳐 있으면 하나로 정리한다. 다른 hook과 설정은 그대로 둔다.
-- `~/.claude/CLAUDE.md`: 끝에 `<!-- brain:start -->` ~ `<!-- brain:end -->` 구역([tools/brain-claude-md.md](../tools/brain-claude-md.md))을 더한다. 구역이 이미 있으면 건드리지 않는다(승인한 규칙이 들어 있을 수 있다).
-- 고치기 전에 원본을 `settings.json.bak-<날짜시각>`, `CLAUDE.md.bak-<날짜시각>`으로 남긴다. 바꿀 것이 없으면 백업도 만들지 않는다. `settings.json`이 올바른 JSON이 아니거나 `hooks`의 모양이 예상과 다르면(이벤트 값이 목록이 아닌 경우 등) 아무것도 고치지 않고 `고치지 않았습니다`로 멈춘다.
-- 등록하는 hook 명령은 어느 PC에서나 통하도록 `$HOME/.claude/hooks/...`를 가리킨다. `CLAUDE_CONFIG_DIR`로 설정 폴더를 다른 곳에 두었다면 `tools/claude_setup.py install --claude-dir <그 폴더>`로 설치하고(`주의:` 줄이 나온다), `settings.json`의 명령 경로를 그 폴더로 직접 고친다.
-- 상태·대기열·잠금은 `~/.second-brain/state/`(볼트 밖, 동기화되지 않음)에 둔다.
+- `~/.second-brain/hooks/`: `brain_common.py`, `brain-journal.py`, `brain-dream.py`, `brain-lint-reminder.py`. 실행 기록은 같은 폴더의 `brain-*.log`다. 예전 버전이 쓰던 `~/.claude/hooks/brain*.py`는 더 쓰지 않는다(자동으로 지우지 않는다).
+- `~/.second-brain/config.json`: 설치 답(`vault`·`agents`·`model_backend`·`model`, 필요할 때 대화 출처 키와 `codex_exe`)을 합친다. 다른 키는 그대로 둔다.
+- Claude Code를 고르면:
+  - `~/.claude/skills/second-brain/`, `~/.claude/skills/inbox/`, `~/.claude/skills/init-project/`.
+  - `~/.claude/settings.json`: `hooks`의 `SessionStart`(lint-reminder → dream)와 `SessionEnd`(journal)에 그룹을 하나씩 더한다(`python "$HOME/.second-brain/hooks/<이름>.py"`, timeout 10초. `install.sh`는 `python3`가 되면 `python3`). 같은 등록이 이미 있으면 건드리지 않고, 예전 등록(`~/.claude/hooks/...`)은 같은 자리에서 새 경로로 바꾸고, 겹쳐 있으면 하나로 정리한다. 다른 hook과 설정은 그대로 둔다.
+  - `~/.claude/CLAUDE.md`: 끝에 `<!-- brain:start -->` ~ `<!-- brain:end -->` 구역([tools/brain-claude-md.md](../tools/brain-claude-md.md))을 더한다. 구역이 이미 있으면 그 안의 안내는 건드리지 않고(내가 손봤을 수 있다), 규칙 사본 구역(`<!-- brain:rules:start -->` ~ `<!-- brain:rules:end -->`)만 원본대로 맞춘다. 이 표식이 없는 옛 구역은 `# 배운 규칙 (dream)` 줄부터 다음 `# ` 제목(없으면 `<!-- brain:end -->`) 앞까지가 규칙 구역으로 바뀌고, 그 뒤의 내 절은 글자 그대로 남는다. 규칙 절 안에 내가 넣은 줄이 있으면 사라지니 설치 전에 다른 `#` 절이나 `<!-- brain:end -->` 밖으로 옮겨 둔다(바뀌기 전 파일은 `~/.second-brain/state/rules-backup/`에 남는다).
+- Codex를 고르면:
+  - `~/.agents/skills/second-brain/`, `~/.agents/skills/inbox/`, `~/.agents/skills/init-project/`(`inbox`·`init-project`에는 자동 선택을 끄는 `agents/openai.yaml`).
+  - `~/.codex/hooks.json`: `SessionStart` 목록 끝에 그룹 하나(lint-reminder → dream, 설치 때 펼친 절대 경로, timeout 10초)를 덧붙인다. macOS·Linux는 Python 명령도 PATH에서 찾은 절대 경로(링크를 풀지 않은 `python3` 경로)로 적는다(Codex 앱이 좁은 PATH로 hook을 돌릴 수 있어서다). 다른 도구의 그룹은 내용도 순서도 그대로 둔다. 같은 등록이 있으면 같은 자리에서 고친다.
+  - `~/.codex/AGENTS.md`(비어 있지 않은 `AGENTS.override.md`가 있으면 그 파일): 끝에 brain 구역([tools/brain-agents-md.md](../tools/brain-agents-md.md))을 더한다. 이미 있으면 규칙 사본 구역만 맞춘다. Codex가 32 KiB까지만 읽으므로 규칙을 맞춘 결과가 32 KiB를 넘으면 쓰지 않고 알린다.
+  - `~/.codex/config.toml`은 고치지 않는다(hook 신뢰 기록은 Codex가 쓴다). hook을 끄는 줄(`[features]` 아래 `hooks = false`, 또는 `features.hooks = false`)이 있으면 그 줄을 마무리 안내에 `주의:`로 보여 준다.
+- 이번에 고르지 않은 에이전트 자리에 이 키트의 `second-brain` 스킬 사본이 이미 있으면 그것도 새로 복사한다(hook은 `~/.claude/skills/` 사본의 `sb.py`를 먼저 쓴다). 그 에이전트에 hook 등록이 남아 있으면 자동으로 빼지 않고 마무리 안내에 알린다.
+- 볼트: 원본 `99_System/배운 규칙.md`가 없고 옛 규칙이 있으면 옮겨 만든다. 그 뒤 사본을 원본대로 맞추고(`sb.py rules sync`, 바뀌는 사본은 `~/.second-brain/state/rules-backup/`에 먼저 복사) `sb.py rules check`로 확인한다.
+- 고치기 전에 원본을 `settings.json.bak-<날짜시각>`, `hooks.json.bak-<날짜시각>`, `CLAUDE.md.bak-<날짜시각>`처럼 남긴다. 바꿀 것이 없으면 백업도 만들지 않는다. `settings.json`·`hooks.json`이 올바른 JSON이 아니거나 `hooks`의 모양이 예상과 다르면(이벤트 값이 목록이 아닌 경우 등) 그 파일을 고치지 않고 멈춘다.
+- Claude Code에 등록하는 hook 명령은 어느 PC에서나 통하도록 `$HOME/.second-brain/hooks/...`를 가리킨다. `CLAUDE_CONFIG_DIR`로 Claude Code 설정 폴더를 다른 곳에 두었다면(설치 끝에 `주의:` 줄로 알려 준다) 저장소 폴더에서 `setup.py`를 그 폴더로 다시 실행한다. Windows는 `python tools\setup.py install --claude-dir <그 폴더>`(설치 때 `py -3`였으면 `py -3 tools\setup.py install --python "py -3" --claude-dir <그 폴더>`), macOS·Linux는 `python3 tools/setup.py install --python python3 --claude-dir <그 폴더>`다. `setup.py`를 바로 부르면 hook 명령이 `--python` 값(기본 `python`)으로 등록되므로, 설치 스크립트가 쓰던 Python 명령을 `--python`으로 준다(`주의:` 줄은 처음 준 옵션에 `--claude-dir`만 바꾼 명령을 bash·PowerShell 두 가지로 보여 주니 그대로 쓰면 된다. Python 명령이 바뀌면 Codex hook도 다시 신뢰해야 한다). `SECOND_BRAIN_HOME`으로 설정 폴더를 옮겼다면 hook 파일은 그 아래 `hooks/`에 복사되므로 `settings.json`의 명령 경로를 직접 고친다(역시 `주의:` 줄이 나온다).
+- 상태·대기열·잠금·백업은 `~/.second-brain/state/`(볼트 밖, 동기화되지 않음)에 둔다.
 
-**확인**: Claude Code 새 세션에서 대화를 몇 번 주고받은 뒤 끝낸다. 1분쯤 뒤 볼트의 `10_Daily/Journal/<오늘> 세션.md`에 줄이 생기면 된다. 생기지 않으면 `~/.claude/hooks/brain-journal.log`를 본다(`로그인 필요로 중단`이면 `claude auth login`). 등록된 hook은 Claude Code의 `/hooks`에서도 볼 수 있다. 일지의 날짜·시각은 `config.json`의 `utc_offset`(기본 9)을 따른다.
+**확인**: Claude Code 새 세션에서 대화를 몇 번 주고받은 뒤 끝낸다. 1분쯤 뒤 볼트의 `10_Daily/Journal/<오늘> 세션.md`에 줄이 생기면 된다. 생기지 않으면 `~/.second-brain/hooks/brain-journal.log`를 본다(`로그인 필요로 중단`이면 요약 도구의 CLI 로그인). 등록된 hook은 Claude Code의 `/hooks`에서도 볼 수 있다. Codex는 위 [Codex 세션](#codex-세션)의 **확인**을 따른다. 일지의 날짜·시각은 `config.json`의 `utc_offset`(기본 9)을 따른다. hook이 끝내 안 돌면 [README의 자동 기록](../README.md#자동-기록)의 "손으로 한 번 돌리기"로 한 번 돌려 보고, 그래도 안 되면 로그를 본다.
 
-지우는 법은 [README의 지우기](../README.md#지우기)에 있다.
+지우는 법(`install.ps1 -Remove`, `install.sh --remove`)은 [README의 지우기](../README.md#지우기)에 있다.
 
 ## sb.py 명령 참고
 
@@ -479,6 +530,8 @@ function sb { python "$HOME\.claude\skills\second-brain\scripts\sb.py" @args }
 alias sb='python3 ~/.claude/skills/second-brain/scripts/sb.py'
 ```
 
+Codex에만 설치했다면 두 예시의 `.claude`를 `.agents`로 바꾼다.
+
 | 명령 | 하는 일 |
 |---|---|
 | `sb init <새 폴더>` | 스타터 볼트를 만들고 경로를 `~/.second-brain/config.json`에 저장한다. 이미 `.md` 노트가 있는 폴더는 거부한다. 경로가 너무 길어 만들지 못하면 더 짧은 폴더를 쓰라고 안내하고 멈춘다. 환경변수 `SECOND_BRAIN`이 설정되어 있으면 그쪽 볼트가 계속 쓰인다고 경고한다 |
@@ -494,6 +547,12 @@ alias sb='python3 ~/.claude/skills/second-brain/scripts/sb.py'
 | `sb lint [파일...]` | 형식 점검. 링크 존재 여부와 고아 노트 판정은 `.md` 확장자 유무와 대소문자를 구분하지 않는다. 파일을 주지 않으면 볼트 전체. 파일을 직접 지정해도 제외 대상이나 미허용 외부 경로면 읽지 않고 건너뛴다. 없는 파일을 주면 `파일 없음: <경로>`로 멈춘다 |
 | `sb index [--quiet]` | `99_System/색인.md`를 다시 만든다. 폴더별 노트 이름·태그·한 줄 요약(해결 기록은 `## 현상`, 프로젝트는 `## 목표`, 참고 자료는 `## 요약`의 첫 줄, 맨 위에 `> 보관:`이 있으면 그 이유, 점검 결과는 `## 결정 대기`에 남은 `- [ ]` 수로 `결정 대기 N건`)을 적고, 일일·주간·세션 일지는 개수와 최근 3개만, 노트가 50개 넘는 폴더는 이름만 적는다. `99_System/`은 넣지 않는다. 바뀐 게 없으면 쓰지 않는다(`색인 변경 없음`). hook을 설치했으면 세션 시작 때 자동으로 돈다 |
 | `sb log <ingest\|query\|lint> <제목> [--source S] [--pages 노트...] [--note M]` | `99_System/브레인 로그.md` 끝에 `## [YYYY-MM-DD] 종류 \| 제목`과 `- 원본:`·`- 고친 노트: [[...]]`·`- 메모:` 줄을 덧붙인다(파일이 없으면 머리말과 함께 만든다). 종류는 ingest(인박스·자료 반영)·query(답을 노트로 남김)·lint(점검) 셋뿐이다. 비밀정보로 보이는 문자열이 있으면 쓰지 않고 멈춘다 |
+| `sb rules path` | 규칙 원본 `<볼트>/99_System/배운 규칙.md`의 경로 |
+| `sb rules list [--plain]` | 원본의 규칙을 `- [ID] 문구` 줄로. `--plain`은 프로젝트 규칙에 `[프로젝트 <이름>]`을 붙인다. 원본이 없으면 종료 코드 3 |
+| `sb rules add --scope global\|project [--key K --label L] [--why W] [--how H] [--origin O] <규칙>` | 규칙 하나를 원본에 넣고 사본을 맞춘다. 다음 번호(`[Lnn]`·`[Pnn]`, 지운 번호는 다시 쓰지 않음)를 매기고, 출처(기본 `기억해 <오늘>`)를 단다. 비밀정보로 보이는 문구, 같은 규칙, 전역 30줄 초과는 거부한다. 프로젝트 규칙은 `--key`(프로젝트 실제 경로에서 영문·숫자가 아닌 글자를 `-`로 바꾼 폴더 이름)가 필요하다 |
+| `sb rules sync` | 사본(`config.json`의 `agents`에 든 에이전트의 `CLAUDE.md`·`AGENTS.md` 규칙 구역, Claude 프로젝트 메모리와 `MEMORY.md` 줄)을 원본대로 다시 쓴다. 바뀌는 파일은 먼저 `~/.second-brain/state/rules-backup/`에 복사한다. 원본에 모르는 줄이 있으면 줄 번호와 함께 알리고 아무것도 쓰지 않는다 |
+| `sb rules check [--fix] [--quiet]` | 사본이 원본과 같은지, 번호 중복·같은 문구 두 줄이 있는지 본다(고치지 않는다). 다르면 그 파일을 한 줄씩 출력하고 종료 코드 1. `--fix`는 다르면 `sync`하고 한 줄로 알린다(세션 시작 hook이 쓴다) |
+| `sb rules import` | 옛 설치의 규칙(전역 `CLAUDE.md`의 `# 배운 규칙 (dream)` 절, `source: dream` 메모리)으로 원본을 만든다. 원본이 이미 있으면 하지 않는다. 옮길 것이 없으면 빈 원본을 만든다 |
 
 `new`의 종류와 기본 폴더:
 
@@ -531,9 +590,17 @@ alias sb='python3 ~/.claude/skills/second-brain/scripts/sb.py'
 - 설치 위치에 `SKILL.md`가 있는지 확인한다([설치 확인](#설치-확인)).
 - 설치 전에 열어 둔 세션이라면 새 세션을 시작한다.
 - 요청에 "세컨드 브레인", "볼트", "해결 기록", "오늘 노트"처럼 스킬이 알아듣는 말을 넣는다.
-- 직접 부른다. Claude Code는 `/second-brain 오늘 노트 만들어줘`처럼 쓴다. Codex는 버전에 따라 `/skills`나 `$`로 스킬을 고른다.
-- Codex에서만 안 보이면 `~/.agents/skills/second-brain/SKILL.md`가 있는지 확인하고(`-Codex`·`--codex`·`-All`·`--all`로 설치했는지), Codex 공식 문서에서 지금 버전의 사용자 스킬 폴더를 확인한다([스킬 설치](#스킬-설치)).
-- Antigravity에서만 안 보이면 `~/.gemini/config/skills/second-brain/SKILL.md`가 있는지 확인한다(`-Antigravity`·`--antigravity`·`-All`·`--all`로 설치했는지).
+- 직접 부른다. Claude Code는 `/second-brain 오늘 노트 만들어줘`처럼 쓴다. Codex는 버전에 따라 `/skills`나 `$`로 스킬을 고른다(`$second-brain`, `$inbox`, `$init-project`).
+- Codex에서만 안 보이면 `~/.agents/skills/second-brain/SKILL.md`가 있는지 확인하고(설치 때 Codex를 골랐는지, 또는 `-Codex`·`--codex`·`-All`·`--all`), Codex 공식 문서에서 지금 버전의 사용자 스킬 폴더를 확인한다([스킬 설치](#스킬-설치)).
+- Antigravity에서만 안 보이면 `~/.gemini/config/skills/second-brain/SKILL.md`가 있는지 확인한다(설치 때 Antigravity에도 복사했는지, 또는 `-Antigravity`·`--antigravity`·`-All`·`--all`).
+
+### 일지·dream이 생기지 않는다
+
+- **Codex**: 이 키트의 hook을 Codex 앱에서 신뢰했는지 먼저 본다. 신뢰하기 전에는 아무 알림 없이 건너뛴다. 다시 설치해 hook 명령이 바뀌었으면 다시 신뢰한다([Codex 세션](#codex-세션)).
+- **로그인**: `~/.second-brain/hooks/brain-journal.log`·`brain-dream.log`에 `로그인 필요`가 있으면 요약 도구의 CLI에 로그인한다(`claude auth login` 또는 `codex login`).
+- **요약 도구 `codex`**: `codex 실행 파일을 찾지 못함`이면 PATH에 `codex`를 두거나 `config.json`의 `codex_exe`에 경로를 적는다. `model 설정 없음`이면 설치를 다시 실행해 모델을 고른다.
+- **대화 출처**: 그 에이전트가 `config.json`의 `journal_sources`·`dream_sources`에 들어 있는지 본다(Claude Code만 설치하면 Codex 세션은 들어가지 않는다).
+- **손으로 한 번 돌리기**: [README의 자동 기록](../README.md#자동-기록)의 명령으로 돌려 본다. 손으로는 되는데 세션 시작 때 안 되면 hook 등록(Claude Code `/hooks`, Codex `~/.codex/hooks.json`)과 Codex 신뢰를 다시 본다.
 
 ### 볼트 경로·설정 오류
 

@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -1070,6 +1071,41 @@ class SecondBrainTests(unittest.TestCase):
                                 capture_output=True, env=self.env, cwd=self.root)
         found = dict(zip(caught + missed, json.loads(result.stdout or b"null") or []))
         self.assertEqual(found, {t: t in caught for t in caught + missed}, result.stderr.decode("utf-8", "replace"))
+
+
+class DocsConsistencyTests(unittest.TestCase):
+    """스킬·문서가 Claude Code 전용 흐름(전역 CLAUDE.md 를 직접 고치는 /inbox)을 다시 말하지 않는지 본다."""
+
+    ROOT = SCRIPT.parents[3]
+    DOCS = ("skills/inbox/SKILL.md", "skills/init-project/SKILL.md", "skills/second-brain/SKILL.md",
+            "skills/second-brain/assets/starter-vault/AGENTS.md", "skills/second-brain/local.example.md",
+            "README.md", "docs/AI와-함께-쓰기.md", "docs/세컨드-브레인-만들기.md")
+
+    def test_docs_no_claude_only_inbox(self):
+        text = {name: (self.ROOT / name).read_text(encoding="utf-8") for name in self.DOCS}
+        # 규칙은 볼트 원본(99_System/배운 규칙.md)을 고치고 sb rules sync 로 사본을 맞춘다. CLAUDE.md 를 직접 고치라는 문장은 없어야 한다
+        direct = re.compile(r"CLAUDE\.md`?[^`\n]*Read/Edit\s*로\s*고")
+        for name, body in text.items():
+            for no, line in enumerate(body.splitlines(), 1):
+                self.assertIsNone(direct.search(line), f"{name}:{no} CLAUDE.md 를 직접 고치라는 문장: {line.strip()[:100]}")
+        for needle in ("sb rules sync", "$inbox", "99_System/배운 규칙.md"):
+            self.assertIn(needle, text["skills/inbox/SKILL.md"], needle)
+        self.assertIn("$init-project", text["skills/init-project/SKILL.md"])
+        for needle in ("--yes", "$inbox", "99_System/배운 규칙.md"):
+            self.assertIn(needle, text["README.md"], needle)
+        # 옛 inbox 처럼 전역 CLAUDE.md 의 "배운 규칙 (dream)" 절에 반영한다는 문장도 돌아오면 안 된다
+        legacy = re.compile(r"CLAUDE\.md[^\n]{0,30}배운 규칙 \(dream\)")
+        for no, line in enumerate(text["skills/inbox/SKILL.md"].splitlines(), 1):
+            self.assertIsNone(legacy.search(line), f"skills/inbox/SKILL.md:{no} CLAUDE.md 배운 규칙 (dream) 반영: {line[:100]}")
+        # 스타터 볼트 AGENTS.md: /inbox 를 말하는 줄은 Codex $inbox 도 같이 말하고, 설치의 '직접 고칠 줄' 검사
+        # (setup._edit_yourself: 옛 볼트 문구를 찾는다)에 걸리는 문구는 없다. 걸리면 새로 만든 볼트에도 고칠 줄이 나온다
+        starter = "skills/second-brain/assets/starter-vault/AGENTS.md"
+        old_wording = ("Claude Code `/inbox`", "`/inbox`에서만", "메모리·지침 파일에 둔다", "규칙 반영(에이전트 지침 파일")
+        for no, line in enumerate(text[starter].splitlines(), 1):
+            if "/inbox" in line:
+                self.assertIn("$inbox", line, f"{starter}:{no}")
+            for old in old_wording:
+                self.assertNotIn(old, line, f"{starter}:{no}")
 
 
 if __name__ == "__main__":

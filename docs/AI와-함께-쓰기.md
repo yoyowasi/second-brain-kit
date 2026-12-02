@@ -54,7 +54,7 @@ bash install.sh
 - Antigravity에는 `second-brain` 스킬만 복사한다. hook·`inbox`·`init-project`는 Claude Code와 Codex에 설치한다. 설치 질문 흐름은 자동 시험(가짜 홈 폴더)으로 확인하고, `install.sh`는 GitHub Actions의 Ubuntu·macOS에서 임시 홈 폴더 설치를 돌리도록 해 두었다. 실제 Mac에서 돌려 보지는 않았다.
 - `-ExecutionPolicy Bypass`는 그 한 번의 실행에만 적용되고 PC의 실행 정책 설정은 바꾸지 않는다.
 - 다시 실행해도 된다. 설치된 스킬·hook 파일을 새로 복사하고 이전 답(`config.json`)을 기본값으로 쓴다. `settings.json`·`hooks.json`·`CLAUDE.md`·`AGENTS.md`는 고칠 것이 있을 때만 백업을 남기고 고친다([설치가 바꾸는 파일](#설치가-바꾸는-파일과-확인)). 키트를 새 버전으로 바꿀 때는 저장소를 갱신(`git pull` 또는 새 ZIP)한 뒤 설치 스크립트를 다시 실행한다.
-- **Codex는 hook을 신뢰해야 돈다.** 설치한 뒤 Codex 앱에서 이 키트의 세션 시작 hook 두 개(`brain-lint-reminder.py`·`brain-dream.py`)를 한 번 신뢰한다. 신뢰를 묻는 창이 저절로 뜨지 않을 수 있고, 신뢰하기 전에는 아무 알림 없이 건너뛴다. CLI만으로 신뢰하는 방법은 아직 확인하지 못했다([Codex 세션](#codex-세션)).
+- **Codex는 hook을 신뢰해야 돈다.** 설치한 뒤 Codex 데스크톱 앱의 **설정 > Hooks**에서 이 키트의 세션 시작 hook 두 개(`brain-lint-reminder.py`·`brain-dream.py`)를 한 번 신뢰한다. 신뢰를 묻는 창이 저절로 뜨지 않을 수 있고, 신뢰하기 전에는 아무 알림 없이 건너뛴다. CLI만으로 신뢰하는 방법은 아직 확인하지 못했다([Codex 세션](#codex-세션)).
 - **볼트 경로와 개인 설정은 한 곳에 있다.** `config.json`(볼트 경로)과 `local.md`(개인 설정)는 설치 위치와 관계없이 `~/.second-brain/`에 두고 Claude Code·Codex·Antigravity 설치가 함께 쓴다. 그래서 `init`이나 `setup`은 한 번만 하면 된다([개인 설정](#개인-설정-localmd와-configjson)).
 - **예전 버전에서 바꿀 때**: 아주 예전 버전은 `config.json`·`local.md`를 설치된 스킬 폴더 안에 두었다. 지금 `sb.py`는 그 파일을 읽지 않으므로, 그 두 파일을 `~/.second-brain/`으로 옮기거나 `setup`을 다시 한 번 실행한다. hook을 `~/.claude/hooks/`에 두고 규칙을 전역 `CLAUDE.md`에 바로 쓰던 버전에서 바꾸면, 설치가 hook 등록을 `~/.second-brain/hooks/`로 옮기고 규칙을 볼트 원본으로 옮긴다([README의 배운 규칙 원본](../README.md#배운-규칙-원본)).
 
@@ -468,7 +468,7 @@ codex login         # 요약 도구가 codex이고 로그인이 필요하다고 
 
 설치 때 Codex를 고르면 Codex에도 세션 시작 hook 두 개(`brain-lint-reminder.py`·`brain-dream.py`)가 등록되고, Codex 대화도 일지와 dream에 들어간다(`journal_sources`·`dream_sources`에 `codex`가 있을 때. Codex를 고르면 기본으로 들어간다).
 
-- **hook 신뢰**: Codex는 사용자가 신뢰한 hook만 실행한다. 설치한 뒤 Codex 앱에서 이 키트의 hook 두 개를 한 번 신뢰한다. 신뢰를 묻는 창이 저절로 뜨지 않을 수 있고, 신뢰하기 전에는 아무 알림 없이 건너뛴다. CLI만으로 신뢰하는 방법은 확인하지 못했다(시험한 CLI 0.171.0에는 hook 신뢰 명령이 없었다). CLI만 쓰면 Codex 쪽 hook이 돌지 않을 수 있고, Claude Code도 설치했으면 Codex 대화는 Claude Code 세션을 시작할 때 따라잡힌다. 신뢰했는지 보는 명령은 [README의 설치](../README.md#설치)에 있다. 신뢰는 hook 명령 문자열과 `hooks.json` 안의 순서에 묶여 있어서, 다시 설치해 명령이 바뀌면(Python 명령을 바꾼 경우 등, 설치 끝에 안내가 나온다) 다시 신뢰한다. 그래서 설치는 이 키트의 그룹을 `SessionStart` 목록 끝에 덧붙이고 다른 도구의 그룹 앞에 넣지 않는다. 신뢰 기록은 Codex가 `~/.codex/config.toml`에 쓰고 키트는 이 파일을 고치지 않는다(시험한 Windows PC에서는 `[hooks.state.'<hooks.json 경로>:session_start:<그룹 번호>:<handler 번호>']` 항목으로 보였다).
+- **hook 신뢰**: Codex는 사용자가 신뢰한 hook만 실행한다. 설치한 뒤 Codex 데스크톱 앱의 **설정 > Hooks**(Codex 공식 문서가 안내하는 위치)에서 이 키트의 hook 두 개를 한 번 신뢰한다. 신뢰를 묻는 창이 저절로 뜨지 않을 수 있고, 신뢰하기 전에는 아무 알림 없이 건너뛴다. CLI만으로 신뢰하는 방법은 확인하지 못했다(공식 문서는 CLI의 `/hooks`를 안내하지만, 시험한 CLI 0.171.0에는 hook 신뢰 명령이 없었고 그 뒤 버전은 시험하지 못했다). CLI만 쓰면 Codex 쪽 hook이 돌지 않을 수 있고, Claude Code도 설치했으면 Codex 대화는 Claude Code 세션을 시작할 때 따라잡힌다. 신뢰했는지 보는 명령은 [README의 설치](../README.md#설치)에 있다. 신뢰는 hook 명령 문자열과 `hooks.json` 안의 순서에 묶여 있어서, 다시 설치해 명령이 바뀌면(Python 명령을 바꾼 경우 등, 설치 끝에 안내가 나온다) 다시 신뢰한다. 그래서 설치는 이 키트의 그룹을 `SessionStart` 목록 끝에 덧붙이고 다른 도구의 그룹 앞에 넣지 않는다. 신뢰 기록은 Codex가 `~/.codex/config.toml`에 쓰고 키트는 이 파일을 고치지 않는다(시험한 Windows PC에서는 `[hooks.state.'<hooks.json 경로>:session_start:<그룹 번호>:<handler 번호>']` 항목으로 보였다).
 - **버전**: 시험한 Codex는 CLI 0.171.0(알파)와 데스크톱 앱 26.1120이다. `codex --version`이 0.171.0보다 낮으면 설치 끝에 경고만 하고 막지는 않는다.
 - **읽는 곳**: `CODEX_HOME`(기본 `~/.codex`)의 `state_5.sqlite`에서 스레드 목록(`threads`)을 읽기 전용으로 보고, 각 스레드의 대화 기록(rollout) 파일을 읽는다. Codex 파일은 고치지 않는다. 데스크톱 앱·VS Code·CLI에서 연 스레드(`source`가 `vscode`·`cli`)만 보고, `codex exec`와 하위 에이전트(`agent_role`이 있는 스레드)는 뺀다.
 - **보내는 것**: 사용자 말과 Codex 답만 쓴다. Codex가 대화에 끼워 넣는 맥락(`AGENTS.md` 지시, `environment_context` 등)은 뺀다. Claude Code 세션과 같은 비밀정보 가리기를 거쳐 일지는 마지막 20KB까지, dream은 발췌로 요약 도구에 보낸다.
@@ -596,7 +596,7 @@ Codex에만 설치했다면 두 예시의 `.claude`를 `.agents`로 바꾼다.
 
 ### 일지·dream이 생기지 않는다
 
-- **Codex**: 이 키트의 hook을 Codex 앱에서 신뢰했는지 먼저 본다. 신뢰하기 전에는 아무 알림 없이 건너뛴다. 다시 설치해 hook 명령이 바뀌었으면 다시 신뢰한다([Codex 세션](#codex-세션)).
+- **Codex**: 이 키트의 hook을 Codex 데스크톱 앱의 **설정 > Hooks**에서 신뢰했는지 먼저 본다. 신뢰하기 전에는 아무 알림 없이 건너뛴다. 다시 설치해 hook 명령이 바뀌었으면 다시 신뢰한다([Codex 세션](#codex-세션)).
 - **로그인**: `~/.second-brain/hooks/brain-journal.log`·`brain-dream.log`에 `로그인 필요`가 있으면 요약 도구의 CLI에 로그인한다(`claude auth login` 또는 `codex login`).
 - **요약 도구 `codex`**: `codex 실행 파일을 찾지 못함`이면 PATH에 `codex`를 두거나 `config.json`의 `codex_exe`에 경로를 적는다. `model 설정 없음`이면 설치를 다시 실행해 모델을 고른다.
 - **대화 출처**: 그 에이전트가 `config.json`의 `journal_sources`·`dream_sources`에 들어 있는지 본다(Claude Code만 설치하면 Codex 세션은 들어가지 않는다).

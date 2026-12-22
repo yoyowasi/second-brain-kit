@@ -37,6 +37,7 @@ CATCHUP_DAYS = 7  # 금요일 세션도 월요일 따라잡기에 잡히게
 EXCERPT_MAX = 120 * 1024
 MAX_DREAM_CHUNKS = 3  # 한 번 실행에서 모델에 보낼 발췌 묶음 수(남은 묶음은 다음 실행)
 MAX_PROPOSALS = 5
+MAX_BAD_ANSWERS = 3  # 같은 묶음의 답이 이만큼 내리 깨지면 제안 없이 넘어간다
 DREAM_MAX_DAYS = 7  # dream 이 거슬러 보는 최대 기간: 밀린 발췌가 끝없이 쌓이지 않게, 이보다 오래된 말은 건너뛴다
 ACTION = {"add": "추가", "edit": "고치기", "remove": "빼기"}
 
@@ -269,8 +270,9 @@ def merge(proposals, more):
     return out, dropped
 
 
-def parse(answer, limit=MAX_PROPOSALS):
-    """모델 답에서 JSON 부분만 꺼내 형식이 맞는 제안만 남긴다({"proposals":[...]}, [...], 단일 {...} 모두 받음)."""
+def answer_items(answer):
+    """모델 답의 JSON 에서 제안 목록을 꺼낸다({"proposals":[...]}, [...], 단일 {...} 모두 받음).
+    못 읽으면 None: '제안 없음'([])과 달라서, 부른 쪽이 그 발췌를 본 것으로 치지 않고 다시 보게 한다."""
     items = None
     for pattern in (r"\{.*\}", r"\[.*\]"):
         m = re.search(pattern, answer, re.S)
@@ -286,8 +288,13 @@ def parse(answer, limit=MAX_PROPOSALS):
             items = data
         if items is not None:
             break
+    return items if isinstance(items, list) else None
+
+
+def parse(answer, limit=MAX_PROPOSALS):
+    """모델 답에서 형식이 맞는 제안만 남긴다."""
     ok = []
-    for p in items if isinstance(items, list) else []:
+    for p in answer_items(answer) or []:
         if not isinstance(p, dict):
             continue
         action = str(p.get("action", "")).strip().lower()
@@ -379,6 +386,16 @@ def daily(v):
         except bc.TransientError as e:
             error = f"일시 오류로 중단(1시간 뒤 세션 시작 때 다시): {e}"
             break
+        if answer_items(answer) is None:
+            # 답이 깨졌다(잘린 JSON·설명글): 제안이 없는 것과 다르니 이 묶음부터 다시 본다.
+            # 같은 묶음이 세 번 내리 깨지면 넘어간다(dream 이 한 자리에서 멈추지 않게).
+            bad = bc.load_state(NAME).get("bad_answers", 0) + 1
+            if bad < MAX_BAD_ANSWERS:
+                update_state(bad_answers=bad)
+                error = f"답을 읽지 못해 중단({bad}/{MAX_BAD_ANSWERS}번째, 1시간 뒤 세션 시작 때 다시): 답 앞부분 {bc.scrub(answer)[:80]!r}"
+                break
+            bc.log(NAME, f"daily: 답을 {bad}번 내리 읽지 못해 이 묶음(사용자 말 {len(part)}개)은 제안 없이 넘어감")
+        update_state(bad_answers=0)
         merged, dropped = merge(proposals, parse(answer, limit=None))
         if dropped and proposals:
             # 앞 묶음 제안과 합쳐 5개를 넘는다. 이 묶음은 반영하지 않고(제안도 버림) 본 것으로 치지 않는다:
@@ -408,7 +425,7 @@ def daily(v):
     # 다 반영하지 못했다: 제안을 모두 받아 둔 마지막 묶음의 마지막 사용자 말 시각부터 다음 실행이 이어서 본다.
     # 모델에 보냈어도 제안을 버린 묶음은 여기 들지 않으니 다시 본다(버려지는 말이 없게).
     last = done[-1][0]
-    why = "제안 5개가 차서" if full else "일시 오류로" if error else f"한 번에 {MAX_DREAM_CHUNKS}묶음까지라"
+    why = "제안 5개가 차서" if full else "오류로" if error else f"한 번에 {MAX_DREAM_CHUNKS}묶음까지라"
     bc.log(NAME, f"daily: 발췌 {len(parts)}묶음 중 {kept}묶음만 반영({why}) — "
                  f"사용자 말 {rest}개는 {last:%Y-%m-%d %H:%M} 뒤부터 다음 실행에서")
     if error:
@@ -455,6 +472,9 @@ def weekly(v):
         return
     except bc.TransientError as e:
         bc.log(NAME, f"weekly: 일시 오류로 중단: {e}")
+        return
+    if answer_items(answer) is None:
+        bc.log(NAME, f"weekly: 답을 읽지 못함(다음 dream 때 다시): 답 앞부분 {bc.scrub(answer)[:80]!r}")
         return
     proposals = parse(answer)
     if proposals:

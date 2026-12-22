@@ -976,6 +976,30 @@ def cmd_index(a):
     print("색인: 갱신" if a.quiet else f"색인 갱신: {target}\n{stamp[2:]}")
 
 
+def log_link(vault, page):
+    """--pages 값을 Obsidian 이 여는 링크로 바꾼다. 볼트 안 절대 경로는 볼트 기준으로 줄이고 .md 를 뗀다(이름이 하나뿐이면 이름만).
+    볼트 밖 파일은 링크로 열리지 않으니 코드 글자로 적는다."""
+    raw = page.strip()
+    inner = raw[2:-2] if raw.startswith("[[") and raw.endswith("]]") else raw
+    target, bar, alias = inner.partition("|")
+    target = target.strip().replace("\\", "/")
+    absolute = bool(re.match(r"(?:[A-Za-z]:)?/", target))
+    if absolute:
+        for root in dict.fromkeys((vault.as_posix(), Path(os.path.realpath(vault)).as_posix())):
+            if target.casefold().startswith(root.rstrip("/").casefold() + "/"):
+                target = target[len(root.rstrip("/")) + 1:]
+                break
+        else:
+            return f"`{target}`"
+    target = re.sub(r"\.md(?=#|$)", "", target, flags=re.I)
+    if absolute and "/" in target:
+        name = target.rsplit("/", 1)[1]
+        stem = name.partition("#")[0].casefold()
+        if sum(p.stem.casefold() == stem for p in notes(vault)) == 1:
+            target = name
+    return f"[[{target}{bar}{alias}]]"
+
+
 def cmd_log(a):
     vault = resolve_vault()
     if a.kind not in LOG_KINDS:
@@ -985,7 +1009,7 @@ def cmd_log(a):
     if a.source:
         entry.append(f"- 원본: {a.source}")
     if a.pages:
-        entry.append("- 고친 노트: " + ", ".join(p if p.startswith("[[") else f"[[{p}]]" for p in a.pages))
+        entry.append("- 고친 노트: " + ", ".join(log_link(vault, p) for p in a.pages))
     if a.note:
         entry.append(f"- 메모: {a.note}")
     if any(SECRET.search(x) for x in entry):

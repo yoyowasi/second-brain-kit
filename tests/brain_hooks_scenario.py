@@ -640,6 +640,35 @@ check("I9b 앞 묶음 제안 0개 뒤 넘친 묶음은 앞 5개를 쓰고 그 �
       len(chunk_calls) == 2 and second.count("\n## ") == 5 and "둘째 묶음 규칙 5번" in second and "둘째 묶음 규칙 6번" not in second
       and st_i5.get("last_run_utc") == stamps[3].timestamp() and "제안 없음" not in dlog
       and "6묶음 중 2묶음만 반영(제안 5개가 차서)" in dlog, (len(chunk_calls), st_i5, dlog[-300:]))
+
+# I9c. 답이 깨지면(잘린 JSON·설명글) '제안 없음'으로 치지 않는다: 앞 묶음까지만 본 것으로 하고 다시, 세 번 내리 깨지면 그 묶음만 넘어간다
+def broken_second(system, prompt, model="haiku", timeout=0):
+    chunk_calls.append(prompt)
+    return '{"proposals":[{"action":"add","scope":"glo' if "[m02]" in prompt else '{"proposals":[]}'
+
+
+bc.save_state("dream", {})
+chunk_calls.clear()
+bc.ask_model = broken_second
+log_before = len((T / "logs" / "brain-dream.log").read_text(encoding="utf-8"))
+dream.daily(v)
+st_b1 = bc.load_state("dream")
+check("I9c 깨진 답: 앞 묶음까지만 본 것으로 하고 오늘 실행을 끝내지 않음",
+      len(chunk_calls) == 2 and st_b1.get("last_run_utc") == stamps[1].timestamp() and "last_run_date" not in st_b1
+      and st_b1.get("bad_answers") == 1, st_b1)
+dream.daily(v)
+st_b2 = bc.load_state("dream")
+check("I9d 다음 실행이 같은 묶음부터 다시 봄", "[m02]" in chunk_calls[2] and len(chunk_calls) == 3
+      and st_b2.get("bad_answers") == 2 and st_b2.get("last_run_utc") == stamps[1].timestamp(), st_b2)
+dream.daily(v)
+st_b3 = bc.load_state("dream")
+dlog = (T / "logs" / "brain-dream.log").read_text(encoding="utf-8")[log_before:]
+check("I9e 세 번째도 깨지면 그 묶음만 넘기고 뒤 묶음은 계속 봄", len(chunk_calls) == 6 and st_b3.get("bad_answers") == 0
+      and st_b3.get("last_run_utc") == stamps[7].timestamp() and st_b3.get("last_run_date")
+      and "답을 읽지 못해 중단(1/3번째" in dlog and "답을 3번 내리 읽지 못해" in dlog, (len(chunk_calls), st_b3, dlog[-400:]))
+check("I9f 답 읽기: 빈 목록은 제안 없음, 잘린 JSON·설명글·빈 답은 못 읽음",
+      dream.answer_items('{"proposals":[]}') == [] and dream.answer_items("[]") == []
+      and [dream.answer_items(a) for a in ('{"proposals":[{"rule":"', "제안할 것이 없습니다.", "", '{"proposals":null}')] == [None] * 4)
 dream.EXCERPT_MAX = saved_max
 
 # I10. 오래 밀린 dream: 7일보다 오래된 발췌는 건너뛰고 수만 기록한다(밀린 묶음이 끝없이 쌓이지 않게)
@@ -1228,6 +1257,17 @@ check("R4 SKIP 은 그 낱말뿐일 때만, 머리말처럼 보이는 요약도 
       and bc.pick_summary("SKIP — 잡담뿐") == "SKIP"
       and bc.pick_summary("일지를 한 줄로 요약하게 고쳤다.") == "일지를 한 줄로 요약하게 고쳤다."
       and bc.pick_summary("") == "")
+check("S <summary> 안만 일지에: 앞에 쓴 생각 과정은 버리고, 태그가 없거나 덜 닫혀도 요약을 고름",
+      bc.pick_summary("환경 정보가 섞여 있지만 기록할 대상은 대화 본문뿐이다. 승인 전이라는 점을 남긴다.\n\n<summary>코드 등록을 시도했다.</summary>") == "코드 등록을 시도했다."
+      and bc.pick_summary("<summary> 안에 한 줄만 쓴다.\n<summary>화면을\n고쳤다.") == "화면을 고쳤다."
+      and bc.pick_summary("남길 일이 없다.\n<summary>SKIP</summary>") == "SKIP" and bc.pick_summary("<summary>SKIP: 인사뿐</summary>") == "SKIP"
+      and bc.pick_summary("<summary>skip_reason 을 고쳤다.</summary>") == "skip_reason 을 고쳤다."
+      and bc.pick_summary("<summary></summary>") != "SKIP"
+      and bc.pick_summary("<요약>한글 태그도 받는다.</요약>") == "한글 태그도 받는다."
+      and bc.pick_summary("<system-reminder>\n안내문\n</system-reminder>\n화면을 고쳤다.") == "화면을 고쳤다."
+      and bc.pick_summary("한 줄 요약 규칙에 따라 쓰면 충분히 남을 만하다. 화면 작업을 기록한다.\n주문 화면을 고쳤다.") == "주문 화면을 고쳤다."
+      and bc.pick_summary("작업 일지 요약 한 줄을 작성한다. 일어난 일만 기록한다.\nside-tool 버튼을 고쳤다.") == "side-tool 버튼을 고쳤다."
+      and bc.pick_summary("shop-web 작업 일지 한 줄 요약: 측정을 마쳤다.") == "측정을 마쳤다.")
 
 moved, moved_p = session()
 bc.enqueue(moved, moved_p, tempfile.gettempdir(), "test")

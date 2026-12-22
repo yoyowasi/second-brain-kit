@@ -1602,6 +1602,44 @@ text7 = jp7.read_text(encoding="utf-8") + ip7.read_text(encoding="utf-8")
 check("M7 일지 줄·dream 제안 파일은 쓰기 직전에 비밀정보를 가림", leak not in text7 and text7.count("[비밀정보 제거됨]") == 2,
       text7[-300:])
 
+# N. Windows 260자 한도를 넘는 기록 파일(데스크톱 앱의 폴더 없는 대화)도 일지·따라잡기·dream 이 읽는다.
+#    그냥 열면 파일이 있어도 '없음'이 되어 대화가 조용히 빠졌다. 같은 세션이 두 폴더에 있으면 큰 쪽 하나만 본다.
+keep_projects, keep_ask, keep_sources = bc.PROJECTS, bc.ask_model, bc.CFG.get("journal_sources")
+bc.PROJECTS, bc.ask_model, bc.CFG["journal_sources"] = T / "long-projects", fake, ["claude"]
+nid = str(uuid.uuid4())
+deep = bc.PROJECTS / ("C--" + "s" * (270 - len(str(bc.PROJECTS)) - len(nid) - len(".jsonl") - 5))
+short = bc.PROJECTS / "C--short"
+for folder in (deep, short):
+    folder.mkdir(parents=True)
+nsw = os.path.join(SCRATCH, "scratch-workspaces", "long", "scratch")
+nts = [(_dt.datetime.now(_dt.timezone.utc) - _dt.timedelta(minutes=m)).strftime("%Y-%m-%dT%H:%M:%SZ") for m in (70, 65)]
+nrows = [line("user", "긴경로 대화를 고쳐줘 " + "내용 " * 400, nts[0], cwd=nsw),
+         line("assistant", "고쳤습니다 " + "답 " * 200, nts[1], cwd=nsw)]
+np, ncopy = deep / f"{nid}.jsonl", short / f"{nid}.jsonl"
+with open(bc.long_path(np), "w", encoding="utf-8") as f:
+    f.write("\n".join(nrows) + "\n")
+ncopy.write_text(nrows[0] + "\n", encoding="utf-8")  # 폴더를 옮겨 이어 갈 때 남는 앞부분 복사본
+for p in (np, ncopy):
+    os.utime(bc.long_path(p), (time.time() - 3600,) * 2)
+check("N1 260자 넘는 기록 파일을 찾고, 같은 세션은 큰 쪽 하나만", len(str(np)) > 260 and bc.transcripts(time.time() - 7200) == [np],
+      (len(str(np)), bc.transcripts(time.time() - 7200)))
+nrow = dream.collect(time.time() - 7200)[0]
+check("N2 dream 발췌에 한 번만 들어감", [r[3] for r in nrow if "긴경로" in r[2]] == [nid], len(nrow))
+dream.catchup()
+nqueued = bc.queue_file(nid).exists()
+bc.drain_queue("journal")
+nstate = bc.load_state("journal").get(nid, {})
+check("N3 따라잡기가 넣고 일지에 기록됨(기록 파일 없음으로 버리지 않음)",
+      nqueued and nstate.get("done") == 2 and nstate.get("size") == bc.long_path(np).stat().st_size, (nqueued, nstate))
+dream.catchup()
+check("N4 바뀌지 않은 세션을 다시 넣지 않음", not bc.queue_file(nid).exists())
+check("N5 짧은 경로와 이미 붙은 경로는 그대로", bc.long_path(ncopy) == ncopy and bc.long_path(bc.long_path(np)) == bc.long_path(np))
+if WIN:
+    check("N6 네트워크 경로는 UNC 표기", str(bc.long_path("\\\\srv\\share\\" + "a" * 250)).startswith("\\\\?\\UNC\\srv\\share\\"))
+bc.long_path(np).unlink()  # 임시 폴더 정리(rmtree)는 긴 경로를 못 지운다
+bc.PROJECTS, bc.ask_model = keep_projects, keep_ask
+bc.CFG.pop("journal_sources") if keep_sources is None else bc.CFG.update(journal_sources=keep_sources)
+
 # H. sb lint 로 hook 이 만든 파일 형식 확인
 r = subprocess.run([sys.executable, str(SB), "lint", str(jp), *map(str, files)], capture_output=True,
                    env=dict(os.environ, SECOND_BRAIN=str(v)))

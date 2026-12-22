@@ -98,7 +98,7 @@ def catchup():
     added = codex = 0
     for key, p, cwd, source in found:
         try:
-            info = p.stat()
+            info = bc.long_path(p).stat()
         except OSError:
             continue
         entry = journal.get(key, {})

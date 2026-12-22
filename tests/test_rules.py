@@ -505,6 +505,39 @@ class CliTests(unittest.TestCase):
     def out(self, r):
         return r.stdout + r.stderr
 
+    def test_concurrent_adds_keep_every_rule(self):
+        """두 세션의 "기억해"가 겹쳐도 '추가'됐다고 한 규칙은 원본과 사본에 모두 남는다."""
+        from concurrent.futures import ThreadPoolExecutor
+        wb(self.src, "---\ntype: system\n---\n# 배운 규칙 (dream)\n\n## 전역\n")
+        texts = [f"동시에 넣는 규칙 {i}번이다" for i in range(6)]
+        with ThreadPoolExecutor(6) as pool:
+            done = list(pool.map(lambda t: self.sb_cli("rules", "add", "--scope", "global", t), texts))
+        self.assertEqual([r.returncode for r in done], [0] * 6, [self.out(r) for r in done])
+        rules = sb_rules.parse(self.src.read_text(encoding="utf-8")).rules
+        self.assertEqual(sorted(r.text for r in rules), texts)
+        self.assertEqual(len({r.id for r in rules}), 6)
+        copy = (self.claude / "CLAUDE.md").read_text(encoding="utf-8")
+        self.assertEqual([t for t in texts if t not in copy], [])
+
+    def test_busy_lock_stops_without_writing(self):
+        wb(self.src, "---\ntype: system\n---\n# 배운 규칙 (dream)\n\n## 전역\n")
+        before = self.src.read_bytes()
+        script = Path(__file__).resolve().parents[1] / "skills/second-brain/scripts/sb.py"
+        hold = ("import runpy, sys\nm = runpy.run_path(sys.argv[1])\n"
+                "with m['write_lock']('rules'):\n    print('held', flush=True)\n    sys.stdin.readline()\n")
+        env = dict(os.environ, SECOND_BRAIN_HOME=str(self.home), PYTHONDONTWRITEBYTECODE="1")
+        p = subprocess.Popen([sys.executable, "-c", hold, str(script)], env=env, stdin=subprocess.PIPE,
+                             stdout=subprocess.PIPE)
+        try:
+            self.assertEqual(p.stdout.readline().strip(), b"held")
+            r = self.sb_cli("rules", "check", "--fix", "--quiet")
+            self.assertNotEqual(r.returncode, 0)
+            self.assertIn("다른 세션이 쓰는 중", self.out(r))
+            self.assertEqual(self.src.read_bytes(), before)
+        finally:
+            p.communicate(b"\n", timeout=30)
+        self.assertEqual(self.sb_cli("rules", "add", "--scope", "global", "잠금이 풀린 뒤 넣는다").returncode, 0)
+
     def test_sync_refuses_broken_book(self):
         r = self.sb_cli("rules", "sync", vault_with=BROKEN)
         self.assertNotEqual(r.returncode, 0)

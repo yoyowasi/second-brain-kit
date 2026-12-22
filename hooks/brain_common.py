@@ -277,6 +277,24 @@ def spawn_background(script, *args):
 
 # ---------------------------------------------------------------- 비밀정보 거르기
 
+# 자주 쓰는 표현·키 모양 보충. hooks/brain_common.py 와 skills/second-brain/scripts/sb.py 에 같은 글로 둔다
+# (따로 설치돼 서로 불러올 수 없다. 두 글이 같은지는 tests/test_sb.py 가 본다).
+# 설명 글("비밀번호를 바꿨다", "암호를 SHA256 으로")은 남기도록, 값은 영문+숫자·기호가 섞인 6자 이상이나 숫자 4자리 이상만 본다.
+_SECRET_VALUE = (r"[\"'`]?(?:(?![$%<{\[(])"
+                 r"(?!(?:hmac[-_]?)?(?:sha|aes|rsa|md|pbkdf|argon|utf|base)[-_]?\d+(?:id|[-_](?:gcm|cbc|ctr|ecb|\d+))*(?![0-9a-z!@#$%^&*_\-]))"
+                 r"(?=[!-~]*[a-z])(?=[!-~]*[\d!@#$%^&*])[!-~]{6,}"
+                 r"|\d{4,}(?![!-~]|\s*(?:자|년|월|일|개|건|번|회|차|분|초|명)))")
+SECRET_EXTRA = (
+    r"(?:비밀번호|비번|패스워드|암호)\s*(?:은|는|이|가|을|를)?\s*[:=]?\s*" + _SECRET_VALUE
+    + r"|(?<![0-9a-z_])(?:password|passwd|passphrase|pwd|pw)[\"']?\s*(?:[:=]|\b(?:is|was)\b)\s*" + _SECRET_VALUE
+    + r"|(?:app[_-]?key|app[_-]?secret|access[_-]?key|(?:access|refresh)[_-]?token|client[_-]?secret)[\"']?\s*[:=]\s*"
+    + _SECRET_VALUE
+    + r"|(?<![0-9a-z_/])sa\s*/\s*" + _SECRET_VALUE  # SQL Server 'sa / 비밀번호'
+    + r"|\bbearer\s+(?=[0-9a-z._\-]*\d)[0-9a-z._\-]{16,}"
+    r"|\b[a-z][a-z0-9+.\-]*://:[^\s@/]+@"  # 사용자 이름 없는 접속 주소(redis://:비밀번호@서버)
+    r"|(?<![0-9a-z_])github_pat_[0-9a-z_]{20,}|(?-i:(?<![0-9A-Za-z_\-])AIza[0-9A-Za-z_\-]{30,})"
+    r"|(?<!\d)\d{8,10}:[0-9a-z_\-]{30,}"  # Telegram 봇
+)
 SECRET = re.compile(
     r"(?i)(password|passwd|pwd|비밀번호|비번|api[_-]?key|secret|token|토큰)[\"']?\s*[:=]\s*[\"']?[^\s\"',;]{4,}"
     r"|(?-i:\b[A-Z0-9_]*(?:PASS|PASSWORD|PWD|SECRET|TOKEN|API_?KEY)[A-Z0-9_]*\s*=\s*\S+)"
@@ -295,6 +313,7 @@ SECRET = re.compile(
     r"|jdbc:[^\s'\"]+|bearer\s+[0-9A-Za-z._\-]{10,}|\b[a-z][a-z0-9+.\-]*://[^\s:/@]+:[^\s@/]+@"
     r"|\b\d{4}[- ]?\d{4,6}[- ]?\d{4,5}(?:[- ]?\d{4})?\b"  # 카드번호(15·16자리)
     r"|\b\d{6}-?[1-4]\d{6}\b|\b\d{3}-\d{2}-\d{5}\b|\b01[016789]-?\d{3,4}-?\d{4}\b"
+    r"|" + SECRET_EXTRA
 )
 
 
@@ -369,12 +388,22 @@ def _slug(text):
     return re.sub(r"[^A-Za-z0-9]", "-", text)
 
 
+def long_path(path):
+    r"""Windows 에서 260자 한도에 걸리는 경로에 \\?\ 를 붙인다. 그냥 열면 파일이 있어도 '없음'이 되어 대화가 조용히 빠진다.
+    기록 파일을 열거나 크기를 볼 때만 쓴다: 상태·대기열·폴더 판정에는 보통 경로를 둔다."""
+    text = str(path)
+    if os.name != "nt" or len(text) < 248 or text.startswith("\\\\?\\"):
+        return Path(path)
+    text = os.path.abspath(text)
+    return Path("\\\\?\\UNC\\" + text[2:] if text.startswith("\\\\") else "\\\\?\\" + text)
+
+
 def read_transcript(path, start=0):
     """start 번째 줄 뒤의 메시지 목록과 전체 줄 수, 그 세션의 작업 폴더(cwd)를 돌려준다.
     기록의 cwd 는 세션 중 `cd`·경로 표기(C:\\ ↔ /c/)로 흔들린다. Claude Code 가 기록을 저장한 프로젝트 폴더
     이름(slug)과 맞는 cwd 를 쓰고, 없으면 처음 나온 Windows 형식 cwd 를 쓴다."""
     messages, total, seen = [], 0, []
-    with open(path, encoding="utf-8", errors="replace") as f:
+    with open(long_path(path), encoding="utf-8", errors="replace") as f:
         for total, line in enumerate(f, 1):
             head = line[:2000]  # cwd 는 줄 앞쪽에 있다(긴 도구 결과 전체를 훑지 않게)
             if '"cwd"' in head:
@@ -404,7 +433,7 @@ def read_transcript(path, start=0):
 
 def _is_routine_start(path, limit=400):
     """첫 user 줄이 예약 작업 실행(origin scheduled-trigger, <scheduled-task …>)이거나 루틴 프롬프트 본문인가."""
-    with open(path, encoding="utf-8", errors="replace") as f:
+    with open(long_path(path), encoding="utf-8", errors="replace") as f:
         for n, line in enumerate(f, 1):
             if n > limit:
                 break
@@ -511,7 +540,7 @@ def read_codex_rollout(path, start=0):
     response_item 의 user·assistant message 만 본다: developer·system 지침, 하위 에이전트 사이 메시지(agent_message),
     turn_context·event_msg 의 중복 기록, 도구 호출·추론은 뺀다. cwd 는 session_meta(없으면 turn_context)."""
     messages, total, cwd, fallback = [], 0, None, None
-    with open(path, encoding="utf-8", errors="replace") as f:
+    with open(long_path(path), encoding="utf-8", errors="replace") as f:
         for total, line in enumerate(f, 1):
             head = line[:300]
             meta = '"session_meta"' in head or '"turn_context"' in head
@@ -621,18 +650,21 @@ def memory_key(cwd):
 
 
 def transcripts(since_epoch=0):
-    """~/.claude/projects/*/*.jsonl 중 since 뒤에 바뀐 것(하위 에이전트 기록 제외)."""
-    out = []
+    """~/.claude/projects/*/*.jsonl 중 since 뒤에 바뀐 것(하위 에이전트 기록 제외).
+    같은 세션이 두 프로젝트 폴더에 있으면(폴더를 옮겨 이어 가면 앞부분이 복사된다) 큰 쪽 하나만: 상태 키가 세션 id 라
+    둘 다 돌려주면 크기가 번갈아 달라 보여 따라잡기가 1시간마다 다시 넣고, dream 은 같은 말을 두 번 센다."""
+    out = {}
     try:
         for p in PROJECTS.glob("*/*.jsonl"):
             try:
-                if p.stat().st_mtime > since_epoch:
-                    out.append(p)
+                info = long_path(p).stat()
             except OSError:
                 continue
+            if info.st_mtime > since_epoch and (p.stem not in out or info.st_size > out[p.stem][0]):
+                out[p.stem] = (info.st_size, p)
     except OSError:
         pass
-    return out
+    return [p for _, p in out.values()]
 
 
 # ---------------------------------------------------------------- 요약 모델 호출
@@ -917,9 +949,10 @@ def journal_one(v, item, state):
     entry = state.setdefault(sid, {"done": 0})
     if entry.get("skip"):
         return f"건너뜀({entry['skip']})"
-    if not path.exists():
+    try:
+        size = long_path(path).stat().st_size
+    except FileNotFoundError:
         return "기록 파일 없음"
-    size = path.stat().st_size
     end_cwd = item.get("cwd")  # 세션이 끝날 때 있던 폴더(cd 로 옮겨 다닌 결과). 따라잡기 항목에는 없다
     if codex:  # 예약 작업 판정은 Claude Code 기록 형식에만 있다. Codex 는 폴더 규칙만 본다.
         messages, total, cwd = read_codex_rollout(path, entry.get("done", 0))
@@ -1033,7 +1066,7 @@ def drain_queue(logname, limit=25):
                     # done 은 그대로라 다시 볼 때 실패한 범위부터 본다.
                     try:
                         state.setdefault(item["session_id"], {"done": 0})["size"] = \
-                            Path(item["transcript_path"]).stat().st_size
+                            long_path(item["transcript_path"]).stat().st_size
                     except (KeyError, TypeError, OSError):
                         pass
                     log(logname, f"{sid} 3번 실패로 버림: {type(e).__name__}: {e}")

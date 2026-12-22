@@ -30,6 +30,7 @@ config.json 선택 키: folders(종류별 폴더), exclude(열지 않을 폴더,
 (환경변수 SECOND_BRAIN_HOME으로 위치를 바꿀 수 있다).
 """
 import argparse
+import contextlib
 import datetime as dt
 import functools
 import json
@@ -38,6 +39,7 @@ import re
 import shutil
 import stat
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -120,6 +122,24 @@ SECRET_NAME = re.compile(r"(?i)토큰|비번|비밀번호|(?<![a-z])(?:password|
 SECRET_WORD = re.compile(r"(?i)토큰|비번|비밀번호|(?<![a-z])(?:password|passwd|token|secret|credential)s?(?![a-z])")
 BAD_NAME = re.compile(r'[/\\:*?"<>|]')
 BAD_TITLE = re.compile(r'[/\\:*?"<>|#^\[\]]')  # 파일 이름 금지 문자 + Obsidian 링크를 깨는 # ^ [ ]
+# 자주 쓰는 표현·키 모양 보충. hooks/brain_common.py 와 skills/second-brain/scripts/sb.py 에 같은 글로 둔다
+# (따로 설치돼 서로 불러올 수 없다. 두 글이 같은지는 tests/test_sb.py 가 본다).
+# 설명 글("비밀번호를 바꿨다", "암호를 SHA256 으로")은 남기도록, 값은 영문+숫자·기호가 섞인 6자 이상이나 숫자 4자리 이상만 본다.
+_SECRET_VALUE = (r"[\"'`]?(?:(?![$%<{\[(])"
+                 r"(?!(?:hmac[-_]?)?(?:sha|aes|rsa|md|pbkdf|argon|utf|base)[-_]?\d+(?:id|[-_](?:gcm|cbc|ctr|ecb|\d+))*(?![0-9a-z!@#$%^&*_\-]))"
+                 r"(?=[!-~]*[a-z])(?=[!-~]*[\d!@#$%^&*])[!-~]{6,}"
+                 r"|\d{4,}(?![!-~]|\s*(?:자|년|월|일|개|건|번|회|차|분|초|명)))")
+SECRET_EXTRA = (
+    r"(?:비밀번호|비번|패스워드|암호)\s*(?:은|는|이|가|을|를)?\s*[:=]?\s*" + _SECRET_VALUE
+    + r"|(?<![0-9a-z_])(?:password|passwd|passphrase|pwd|pw)[\"']?\s*(?:[:=]|\b(?:is|was)\b)\s*" + _SECRET_VALUE
+    + r"|(?:app[_-]?key|app[_-]?secret|access[_-]?key|(?:access|refresh)[_-]?token|client[_-]?secret)[\"']?\s*[:=]\s*"
+    + _SECRET_VALUE
+    + r"|(?<![0-9a-z_/])sa\s*/\s*" + _SECRET_VALUE  # SQL Server 'sa / 비밀번호'
+    + r"|\bbearer\s+(?=[0-9a-z._\-]*\d)[0-9a-z._\-]{16,}"
+    r"|\b[a-z][a-z0-9+.\-]*://:[^\s@/]+@"  # 사용자 이름 없는 접속 주소(redis://:비밀번호@서버)
+    r"|(?<![0-9a-z_])github_pat_[0-9a-z_]{20,}|(?-i:(?<![0-9A-Za-z_\-])AIza[0-9A-Za-z_\-]{30,})"
+    r"|(?<!\d)\d{8,10}:[0-9a-z_\-]{30,}"  # Telegram 봇
+)
 SECRET = re.compile(
     r"(?i)(password|passwd|pwd|비밀번호|api[_-]?key|secret|token)\s*[:=]\s*\S{4,}"
     # glpat- 은 인스턴스 접두어(회사-glpat-…)가 붙을 수 있어 경계 없이 잡는다
@@ -130,7 +150,46 @@ SECRET = re.compile(
     r"|(?:(?-i:(?<![0-9A-Za-z_\-]))|(?<=\\[nrt])|(?<=\\u[0-9A-Fa-f]{4})|(?<=%[0-9A-Fa-f]{2}))"
     r"(?:gh[pousr]_[0-9A-Za-z]{20,}|sk-[0-9A-Za-z_\-]{20,}|AKIA[0-9A-Z]{16})"
     r"|eyJ[0-9A-Za-z_\-]{10,}\.[0-9A-Za-z_\-]{10,}\.|-----BEGIN [A-Z ]*PRIVATE KEY-----"
+    r"|" + SECRET_EXTRA
 )
+
+
+@contextlib.contextmanager
+def write_lock(name, wait=10.0):
+    """같은 파일을 읽고 고쳐 쓰는 명령이 겹치지 않게 하는 OS 파일 잠금(~/.second-brain/state/<name>.lock).
+    겹치면 나중에 쓴 쪽이 앞서 '추가'됐다고 한 줄을 지운다. 프로세스가 죽으면 OS 가 푼다.
+    잠금 파일을 만들 수 없는 환경(읽기 전용 sandbox 등)에서는 잠금 없이 이어 간다."""
+    path = HOME_DIR / "state" / f"{name}.lock"
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        f = open(path, "a+b")
+    except OSError:
+        yield
+        return
+    with f:
+        deadline = time.monotonic() + wait
+        while True:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    f.seek(0)
+                    msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except OSError:
+                if time.monotonic() >= deadline:
+                    sys.exit(f"다른 세션이 쓰는 중이라 {wait:g}초 기다리다 멈췄습니다(쓰지 않음). 잠시 뒤 다시 실행하세요: {path}")
+                time.sleep(0.05)
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                f.seek(0)
+                msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                fcntl.flock(f.fileno(), fcntl.LOCK_UN)
 
 
 def load_config():
@@ -931,7 +990,12 @@ def cmd_log(a):
         entry.append(f"- 메모: {a.note}")
     if any(SECRET.search(x) for x in entry):
         sys.exit("비밀정보로 보이는 문자열이 있어 쓰지 않았습니다. [비밀정보 제거됨]으로 바꿔 다시 실행하세요.")
-    target = vault.joinpath(*LOG_NOTE)
+    with write_lock("log"):
+        _append_log(vault.joinpath(*LOG_NOTE), entry)
+    print(f"logged: {entry[0]}")
+
+
+def _append_log(target, entry):
     try:  # 없을 때만 머리말을 만든다(다른 세션이 동시에 만들면 그쪽 것을 쓴다)
         with open(target, "x", encoding="utf-8", newline="\n") as f:
             f.write(f"---\ntype: system\ntags: []\ncreated: {now():%Y-%m-%dT%H:%M}\n---\n# 브레인 로그\n\n"
@@ -946,9 +1010,8 @@ def cmd_log(a):
     except OSError:
         last = b"\n"
     prefix = "\n" if last == b"\n" else "\n\n"  # 끝 줄바꿈이 없으면 새 머리줄이 앞 줄에 붙는다
-    with open(target, "a", encoding="utf-8", newline="\n") as f:  # 덧붙이기만. Windows 에서 같은 순간에 쓰면 드물게 한쪽이 덮일 수 있다
+    with open(target, "a", encoding="utf-8", newline="\n") as f:  # 덧붙이기만
         f.write(prefix + "\n".join(entry) + "\n")
-    print(f"logged: {entry[0]}")
 
 
 # ---- sb rules: 배운 규칙 원본(99_System/배운 규칙.md)과 에이전트별 사본 ----
@@ -997,8 +1060,11 @@ def _rules_sync(book):
 
 
 def cmd_rules(a):
+    writes = a.rules_cmd in ("add", "sync", "import") or getattr(a, "fix", False)
     try:
-        _rules_run(a)
+        # 원본을 읽기 전부터 사본을 다 맞출 때까지 잡는다. check --fix 는 SessionStart hook 이 8초 안에 끝나야 해 짧게 기다린다
+        with write_lock("rules", 5.0 if a.rules_cmd == "check" else 10.0) if writes else contextlib.nullcontext():
+            _rules_run(a)
     except sb_rules.CopyIOError as e:
         print(f"[brain] 규칙 사본 확인 실패: {e}", file=sys.stderr)
         sys.exit(2)

@@ -949,6 +949,14 @@ class SecondBrainTests(unittest.TestCase):
         self.assertIn("비밀정보", self.sb("log", "query", "조사", "--note", "password=hunter22", exit_code=1))
         self.assertEqual(log.read_text(encoding="utf-8"), text)
 
+    def test_log_keeps_every_entry_when_sessions_write_at_once(self):
+        ps = [subprocess.Popen([sys.executable, str(SCRIPT), "log", "query", f"동시 {i}끝"], env=self.env, cwd=self.root,
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT) for i in range(8)]
+        outs = [(p.communicate(timeout=60)[0], p.returncode) for p in ps]
+        self.assertEqual([c for _, c in outs], [0] * 8, outs)
+        text = (self.vault / "99_System/브레인 로그.md").read_text(encoding="utf-8")
+        self.assertEqual([text.count(f"동시 {i}끝") for i in range(8)], [1] * 8)
+
     def test_new_repo_note_uses_builtin_template_and_feeds_tasks(self):
         self.assertIn("created:", self.sb("new", "repo", "shop-web"))
         note = self.vault / "40_Resources/저장소/shop-web.md"
@@ -1071,6 +1079,40 @@ class SecondBrainTests(unittest.TestCase):
                                 capture_output=True, env=self.env, cwd=self.root)
         found = dict(zip(caught + missed, json.loads(result.stdout or b"null") or []))
         self.assertEqual(found, {t: t in caught for t in caught + missed}, result.stderr.decode("utf-8", "replace"))
+
+
+class SecretExtraTests(unittest.TestCase):
+    """hook(일지·dream)과 sb(log·rules add·lint)가 같은 보충 패턴을 쓰고, 설명 글은 막지 않는지 본다. 값은 모두 가짜다."""
+
+    FILES = (SCRIPT, SCRIPT.parents[3] / "hooks" / "brain_common.py")
+
+    def patterns(self):
+        for path in self.FILES:
+            text = path.read_text(encoding="utf-8")
+            start = text.index("_SECRET_VALUE = (")
+            scope = {"re": re}
+            exec(text[start:text.index("\n\n\n", start)], scope)  # SECRET 정의까지만(모듈을 부르면 설정·상태를 읽는다)
+            yield path.name, text[start:text.index("SECRET = re.compile(", start)], scope["SECRET"]
+
+    def test_both_files_share_the_same_extra_patterns(self):
+        first, second = (block for _, block, _ in self.patterns())
+        self.assertEqual(first, second)
+
+    def test_common_wordings_and_key_shapes_are_caught(self):
+        v, key = "Test" + "1234!", "a1B2" * 8
+        cases = ["github" + "_pat_" + "A1b2" * 15, "AIza" + "Q9x_" * 9, "1234567890:" + "AAb1_" * 7,
+                 f"비밀번호를 {v}로 바꿈", f"비밀번호는 {v}", f"암호는 {v}", f"비번 {v}", f"패스워드 = {v}", "비번은 1234",
+                 "암호를 Shadow12! 로", f"pw: {v}", f"password is {v}", f"appkey={key}", f'"access_token": "{key}"',
+                 f'"appSecret":"{key}"', f"Authorization: Bearer {key}", f"sa / {v}", f"redis://:{v}@host"]
+        for name, _, secret in self.patterns():
+            self.assertEqual([c for c in cases if not secret.search(c)], [], name)
+
+    def test_descriptions_are_not_blocked_in_sb(self):
+        cases = ["비밀번호를 바꿨다", "비밀번호를 SHA256으로 저장", "암호를 AES-256-GCM 으로", "암호화 컬럼 2개 추가", "비밀번호는 4자리 이상",
+                 "비밀번호는 2026년에 바꾼다", "password is required", "pw 확인", "토큰 갱신을 고쳤다", "Bearer authentication",
+                 "appkey 발급", "암호는 $env:DB_PASS1", "비밀번호는 <값>"]
+        secret = next(s for name, _, s in self.patterns() if name == "sb.py")
+        self.assertEqual([c for c in cases if secret.search(c)], [])
 
 
 class DocsConsistencyTests(unittest.TestCase):

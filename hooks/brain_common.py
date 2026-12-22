@@ -819,8 +819,8 @@ JOURNAL_SYSTEM = """너는 한 개발자의 작업 일지를 적는 기록기다
 - 나중에 찾을 때 쓸 고유명사(저장소·화면·파일·함수·도구 이름)를 살린다.
 - 끝내지 못한 일은 '시도', '진행 중'이라고 밝힌다. 확인하지 않은 효과를 지어내지 않는다.
 - 비밀번호·토큰·접속 정보·개인정보·카드번호는 쓰지 않는다. 링크·이미지·HTML 은 쓰지 않는다.
-- 인사·잡담·단순 질문뿐이거나 남길 일이 없으면 정확히 SKIP 한 단어만 출력한다.
-머리말·따옴표·목록 기호·줄바꿈 없이 그 한 줄만 출력한다."""
+- 인사·잡담·단순 질문뿐이거나 남길 일이 없으면 요약 대신 정확히 SKIP 한 단어를 쓴다.
+출력은 <summary>그 한 줄</summary> 하나만(남길 일이 없으면 <summary>SKIP</summary>). 머리말·생각 과정·따옴표·목록 기호는 쓰지 않는다."""
 
 
 def journal_path(v, day):
@@ -870,13 +870,22 @@ def clean_line(text, limit=300, unquote=True):
     return scrub(line)[:limit]
 
 
-_META = re.compile(r"한 줄로|요약(?:한다|하면|합니다|하겠|드리)|다음과 같|남길 만한|^요약\s*[:：]?$|[:：]$")
+_META = re.compile(r"한 줄로|요약(?:한다|하면|합니다|하겠|드리)|다음과 같|남길 만한|^요약\s*[:：]?$|[:：]$"
+                   r"|한 줄 요약|요약 한 줄|기록할 대상|(?:작업|일을|일만|내용을|내용만) 기록(?:한다|하겠다|합니다)\.?$")
+_TAGGED = re.compile(r"<(?:summary|요약)>((?:(?!<(?:summary|요약)>).)*?)(?:</(?:summary|요약)>|\Z)", re.S | re.I)
+_ECHOED = re.compile(r"<system-reminder>.*?(?:</system-reminder>|\Z)", re.S)  # 모델이 되풀이한 CLI 안내문
 
 
 def pick_summary(answer):
     """모델이 머리말("…한 줄로 요약한다.")을 먼저 쓰면 그 줄을 건너뛰고 요약 줄을 고른다.
+    <summary>…</summary> 가 있으면 그 안만 본다(앞에 생각 과정을 길게 써도 일지에 들어가지 않게).
     SKIP 은 그 낱말이나 "SKIP: 이유" 꼴의 줄일 때만 인정한다("skip_reason 을 고쳤다"도 요약이다). 머리말처럼 보이는 줄뿐이면 마지막 줄을 쓴다."""
-    lines = [s.strip() for s in answer.splitlines() if s.strip()]
+    tagged = [s for s in (m.strip() for m in _TAGGED.findall(answer)) if s]
+    answer = _ECHOED.sub("", answer)
+    if tagged:
+        text = tagged[-1]
+        return "SKIP" if re.fullmatch(r"[\W_]*SKIP[\W_]*(?:[:(—–-].*)?", text, re.I | re.S) else clean_line(" ".join(text.split()))
+    lines = [re.sub(r"^.{0,40}?한 줄 요약\s*[:：]\s*(?=\S)", "", s.strip()) for s in answer.splitlines() if s.strip()]
     if any(re.fullmatch(r"[\W_]*SKIP[\W_]*(?:[:(—–-].*)?", s, re.I) for s in lines):
         return "SKIP"
     return clean_line(next((s for s in lines if not _META.search(s)), lines[-1] if lines else ""))

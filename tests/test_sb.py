@@ -949,6 +949,19 @@ class SecondBrainTests(unittest.TestCase):
         self.assertIn("비밀정보", self.sb("log", "query", "조사", "--note", "password=hunter22", exit_code=1))
         self.assertEqual(log.read_text(encoding="utf-8"), text)
 
+    def test_log_pages_become_links_obsidian_can_open(self):
+        (self.vault / "40_Resources/하나뿐인 노트.md").write_text("# a\n", encoding="utf-8")
+        for d in ("00_Inbox", "40_Resources"):
+            (self.vault / d / "겹친 이름.md").write_text("# a\n", encoding="utf-8")
+        outside = self.root / "밖" / "문서.md"
+        one = self.vault / "40_Resources/하나뿐인 노트.md"
+        pages = [str(one), f"[[{one.as_posix()}]]", str(self.vault / "00_Inbox/겹친 이름.md"), str(outside),
+                 "노트 A.md", "[[노트 B|별칭]]", "[[노트 C#절]]"]
+        self.sb("log", "ingest", "링크", "--pages", *pages)
+        text = (self.vault / "99_System/브레인 로그.md").read_text(encoding="utf-8")
+        self.assertIn("- 고친 노트: [[하나뿐인 노트]], [[하나뿐인 노트]], [[00_Inbox/겹친 이름]], "
+                      f"`{outside.as_posix()}`, [[노트 A]], [[노트 B|별칭]], [[노트 C#절]]\n", text)
+
     def test_log_keeps_every_entry_when_sessions_write_at_once(self):
         ps = [subprocess.Popen([sys.executable, str(SCRIPT), "log", "query", f"동시 {i}끝"], env=self.env, cwd=self.root,
                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT) for i in range(8)]

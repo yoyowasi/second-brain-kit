@@ -166,7 +166,8 @@ def copy_codex_skills(home: Path) -> None:
 
 def codex_version(exe: str) -> Optional[Tuple[int, int, int]]:
     try:
-        out = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=15)
+        # 작업 폴더를 킷으로 둔다: npm 의 codex.cmd 는 node 를 현재 폴더(명령을 친 남의 저장소일 수 있다)에서 먼저 찾는다
+        out = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=15, cwd=str(KIT))
     except (OSError, subprocess.SubprocessError):
         return None
     m = re.search(r"(\d+)\.(\d+)\.(\d+)", (out.stdout or "") + (out.stderr or ""))

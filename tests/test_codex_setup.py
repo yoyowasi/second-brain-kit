@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -240,6 +241,26 @@ class CodexSetupTests(unittest.TestCase):
         with mock.patch.object(codex_setup.subprocess, "run", side_effect=OSError):
             self.assertIsNone(codex_setup.codex_version("codex"))
         self.assertEqual(codex_setup.MIN_CODEX, (0, 171, 0))
+
+    @unittest.skipUnless(os.name == "nt", "npm 의 codex.cmd 는 Windows 에만 있다")
+    def test_codex_version_does_not_run_node_from_the_current_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo, on_path = Path(tmp) / "repo", Path(tmp) / "on-path"
+            for folder in (repo, on_path):
+                folder.mkdir()
+            (repo / "node.cmd").write_text(f'@echo ran> "{repo / "ran"}"' + chr(10), encoding="utf-8")
+            (on_path / "node.cmd").write_text("@echo codex-cli 0.171.0" + chr(10), encoding="utf-8")
+            (on_path / "codex.cmd").write_text('@"node" "%~dp0codex.js" %*' + chr(10), encoding="utf-8")  # npm 이 만드는 것처럼
+            back = os.getcwd()
+            os.chdir(repo)
+            try:
+                with mock.patch.dict(os.environ, {"PATH": f"{on_path};{os.environ['SystemRoot']}\\System32"}) as env:
+                    for key in [k for k in env if k.lower() == "nodefaultcurrentdirectoryinexepath"]:
+                        env.pop(key)
+                    version = codex_setup.codex_version(str(on_path / "codex.cmd"))
+            finally:
+                os.chdir(back)
+            self.assertEqual((version, (repo / "ran").exists()), ((0, 171, 0), False))
 
 
 if __name__ == "__main__":

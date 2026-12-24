@@ -1,6 +1,7 @@
 # 개인 설정은 ~/.second-brain/에 두지만, 실수로 저장소에 만들어도 올라가지 않게 한다
 local.md
 config.json
+claude-token
 
 __pycache__/
 *.pyc

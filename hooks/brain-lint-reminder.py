@@ -6,6 +6,7 @@
 - 99_System/브레인 로그.md 의 마지막 lint 가 7일을 넘었으면(한 번도 없었으면 포함) 점검을 권한다
   (앞선 점검 결과가 남아 있으면 그것부터 처리하라고 덧붙인다).
 - 요약 도구(config "model_backend": claude·codex) 로그인이 풀려 일지·dream 이 멈춰 있거나, 대기열이 2일 넘게 막혀 있으면 알린다.
+  claude 로그인(또는 claude-token 의 토큰)이 끝나 가면 멈추기 전에 미리 알린다(LOGIN_WARN_DAYS 전부터).
 - 세션 시작 때 `sb rules check --fix --quiet` 로 규칙 사본을 원본대로 맞추고, 바꿨거나 문제가 있으면 알린다(문제는 하루 한 번).
 - 볼트를 설정했는데 찾지 못하거나 config.json·일지 상태 파일이 깨졌으면 알린다(볼트가 없어도 로그인·대기열 안내는 낸다).
 무인 세션(CLAUDE_CODE_SESSION_ATTENDED=0 — 헤드리스, CLAUDE_CODE_HOST_SCHEDULED_RUN=1 — 데스크톱 예약 작업)에서는
@@ -25,6 +26,9 @@ import brain_common as bc  # noqa: E402
 
 NAME = "lint-reminder"
 LOG_NOTE = ("99_System", "브레인 로그.md")
+LOGIN_WARN_DAYS = 7
+NEW_TOKEN = "claude setup-token 으로 토큰을 새로 받아 키트 폴더의 python tools/setup.py token 으로 넣어"
+LOGIN_EARLY_DAYS = 3  # 로그인은 적힌 때보다 사흘까지 일찍 끝날 수 있다(`claude auth status --text` 의 between … and …)
 
 
 def dream_files(v):
@@ -90,6 +94,21 @@ def vault_notices(v, today, shown):
     return lines
 
 
+def login_notice(today, shown):
+    """요약용 claude 로그인이 곧 끝나면 안내 한 줄. 터미널 로그인은 쓰고 있어도 늘어나지 않아, 두면 그날부터 일지·dream 이 멈춘다."""
+    end = None if bc.CFG.get("model_backend") == "codex" else bc.claude_login_end()
+    if end and end < bc.now():  # 이미 다시 로그인했거나(적힌 것이 낡음), 정말 끝났으면 다음 요약이 실패해 '풀렸다'는 안내가 나온다
+        end = None
+    until = (end - dt.timedelta(days=LOGIN_EARLY_DAYS)).date() if end else None
+    if not until or (until - today).days > LOGIN_WARN_DAYS or shown.get("login_end") == today.isoformat():
+        return []
+    shown["login_end"] = today.isoformat()
+    what, how = ("토큰", NEW_TOKEN) if bc.claude_token() else ("로그인", "터미널에서 claude auth login 을 한 번 해")
+    when = f"{until.month}월 {until.day}일 전에" if until > today else "되도록 오늘"
+    return [f'[brain] 세션 일지·dream 요약용 claude {what}이 {until} 부터 {end:%Y-%m-%d} 사이에 끝난다(쓰고 있어도 늘어나지 않는다). '
+            f'첫 답 끝에 "요약용 {what}이 곧 끝납니다. {when} {how} 주세요." 를 한 줄로 알릴 것.']
+
+
 def rules_notices(today, shown):
     """`sb rules check --fix --quiet` — 사본이 원본과 달라졌으면 고치고 알린다. 실패해도 세션을 막지 않는다(로그만)."""
     r = bc.sb_run("rules", "check", "--fix", "--quiet", timeout=8)
@@ -142,19 +161,29 @@ def main():
     auth = bc.load_state("auth")
     pending = len(bc.queue_items())
     codex = bc.CFG.get("model_backend") == "codex"
-    if auth.get("failed_at") and shown.get("auth") != today.isoformat():
+    failed = auth.get("failed_at") and not bc.token_changed_since(auth["failed_at"])
+    # 새 토큰을 막 넣었다: 이 세션의 dream 이 곧 불러 본다. 하루가 지나도 그대로면 아래 '2일 넘게'로 알린다
+    fresh = auth.get("failed_at") and bc.token_changed_since((bc.now() - dt.timedelta(days=1)).isoformat())
+    if failed and shown.get("auth") != today.isoformat():
         if codex:
             lines.append(f'[brain] 세션 일지·dream 요약용 codex CLI 로그인이 풀려 있어(대기 {pending}건) 자동 기록이 멈춰 있다. '
                          f'첫 답 끝에 "터미널에서 codex login 을 한 번 하시거나 Codex 앱에서 다시 로그인해 주시면 세션 일지와 dream 이 다시 쌓입니다." 를 한 줄로 알릴 것.')
+        elif bc.claude_token():  # 토큰이 저장된 로그인보다 먼저 쓰여서 claude auth login 만으로는 풀리지 않는다
+            lines.append(f'[brain] 세션 일지·dream 요약용 토큰({bc.TOKEN_FILE})이 끝났거나 맞지 않아(대기 {pending}건) 자동 기록이 멈춰 있다. '
+                         f'첫 답 끝에 "터미널에서 {NEW_TOKEN} 주시거나, 그 파일을 지우고 claude auth login 을 해 주시면 '
+                         f'세션 일지와 dream 이 다시 쌓입니다." 를 한 줄로 알릴 것.')
         else:
             lines.append(f'[brain] 세션 일지·dream 요약용 claude CLI 로그인이 풀려 있어(대기 {pending}건) 자동 기록이 멈춰 있다. '
-                         f'첫 답 끝에 "터미널에서 claude auth login 을 한 번 해 주시면 세션 일지와 dream 이 다시 쌓입니다." 를 한 줄로 알릴 것.')
+                         f'첫 답 끝에 "터미널에서 claude auth login 을 한 번 해 주시면 세션 일지와 dream 이 다시 쌓입니다'
+                         f'(다시 끊기지 않게 하려면 키트 README 의 1년짜리 토큰)." 를 한 줄로 알릴 것.')
         shown["auth"] = today.isoformat()
-    elif pending and bc.oldest_queue_age_days() >= 2 and shown.get("stuck") != today.isoformat():
+    elif pending and not failed and not fresh and bc.oldest_queue_age_days() >= 2 and shown.get("stuck") != today.isoformat():
         lines.append(f'[brain] 세션 일지 대기열 {pending}건이 2일 넘게 처리되지 않았다. '
                      f'첫 답 끝에 "세션 일지 요약이 멈춰 있습니다. {bc.LOG_DIR / "brain-journal.log"} 를 확인할까요?" 를 한 줄로 제안할 것.')
         shown["stuck"] = today.isoformat()
 
+    if not failed:
+        lines += login_notice(today, shown)
     lines += rules_notices(today, shown)
 
     if lines:

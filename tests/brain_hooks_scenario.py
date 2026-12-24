@@ -258,7 +258,7 @@ saved = bc.ask_model
 spec = importlib.util.spec_from_file_location("bc_real", HOOKS / "brain_common.py")
 real = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(real)
-real.shutil.which = lambda name: "claude.exe"
+real._which = lambda name: "claude.exe"
 real._run_model = fake_run("auth-api 로그인 API 가 HTTP 401 을 돌려주던 원인과 Invalid API key 처리를 고쳤다.")
 ok401 = real.ask_model("s", "p").startswith("auth-api")
 real._run_model = fake_run("Failed to authenticate: OAuth session expired and could not be refreshed", 1)
@@ -383,6 +383,11 @@ _hidden = [p + k for k in (_sk, _ghp, _akia)
            for p in ("", "x ", '"', "k:", _bs + "n", _bs + "u0022", "%3D", chr(0x212A))] + ["mycompany-glpat-abcdefghij12345"]
 _wrong = [s for s in _kept if bc.scrub(s) != s] + [s for s in _hidden if "[비밀정보 제거됨]" not in bc.scrub(s)]
 check("D14 단어 중간 키 모양은 남기고 진짜 키는 지움", not _wrong, _wrong)
+_tails = [("비밀번호: P@ss;word1 로 접속", " 로 접속"), ("비밀번호=Tr0ub,dor&3", ""), ("password=\"P@ss'w0rd99\" 끝", "\" 끝"),
+          ("Password=Abcd;ef12;Database=x", ";Database=x"), ('{"password":"abcd1234","name":"kim"}', '","name":"kim"}'),
+          ("토큰: abcd1234, 그리고 다음", ", 그리고 다음")]
+_wrong = [(s, bc.scrub(s)) for s, left in _tails if bc.scrub(s).split("[비밀정보 제거됨]")[-1] != left]
+check("D15 값 안에 , ; 따옴표가 있어도 조각을 남기지 않고, 접속 문자열의 다음 항목은 남김", not _wrong, _wrong)
 
 
 # E. 로그인 실패: 대기열 보존 + 상태 기록 + 알림
@@ -429,6 +434,7 @@ for cwd_, said in [(WORK, "아니 그게 아니라, 확인만 해줘. 파일은 
         line("user", said + "이유 " * 50, _recent(80), cwd=cwd_),
         line("assistant", "알겠습니다. " + "답 " * 50, _recent(70), cwd=cwd_)]) + "\n", encoding="utf-8")
 dream = load("brain-dream")
+real_note, bc.note_login_end = bc.note_login_end, lambda *a, **k: None  # 이 PC 의 진짜 claude CLI 를 부르지 않게(L3b 만 따로 본다)
 os.environ["DREAM_FORCE"] = "1"
 n_before = len(calls)
 dream.daily(v)
@@ -1586,7 +1592,7 @@ def claude_run(cmd, prompt, timeout, **kw):
 
 
 m._run_model = claude_run
-m.shutil.which = lambda name, *a, **k: "claude.exe"
+m._which = lambda name: "claude.exe"
 got5 = m.ask_model("s", "p")
 shutil.which = which_saved
 check("M5 model_backend 없음 → claude -p --model haiku", got5 == "claude 답" and seen["cmd"][:4] == ["claude.exe", "-p", "--model", "haiku"],
@@ -1618,7 +1624,7 @@ except m.TransientError as e:
     got6 = f"TransientError: {e}"
 m.CFG.clear()
 m._run_model = claude_run
-m.shutil.which = lambda name, *a, **k: "claude.exe"
+m._which = lambda name: "claude.exe"
 try:
     got6c = m.ask_model("s", "p")
 except m.TransientError as e:
@@ -1679,6 +1685,327 @@ if WIN:
 bc.long_path(np).unlink()  # 임시 폴더 정리(rmtree)는 긴 경로를 못 지운다
 bc.PROJECTS, bc.ask_model = keep_projects, keep_ask
 bc.CFG.pop("journal_sources") if keep_sources is None else bc.CFG.update(journal_sources=keep_sources)
+
+# T. 작업 중에 끼어들어 친 말: Claude Code 는 user 줄이 아니라 attachment(queued_command)로만 남긴다. 교정이 많이 나오는 자리인데
+#    일지·dream 이 통째로 놓쳤다. 작업 알림·다른 세션·출처 없는 앱 알림도 같은 꼴이라 사람 것만 읽는다.
+def queued(prompt, kind="human", mode="prompt", ts="2026-10-16T00:03:00Z", meta=False, **extra):
+    a = {"type": "queued_command", "prompt": prompt, "commandMode": mode, "timestamp": ts}
+    a.update({"origin": {"kind": kind}} if kind else {}, **({"isMeta": True} if meta else {}))
+    return dict({"type": "attachment", "attachment": a, "isSidechain": False, "cwd": WORK, "timestamp": ts}, **extra)
+
+
+check("T1 사람이 끼어든 말만 사용자 말로(글·블록 둘 다)",
+      bc.message_of(queued("아니 표 말고 목록으로")) == ("user", "아니 표 말고 목록으로")
+      and bc.message_of(queued([{"type": "text", "text": "멈춰"}, {"type": "image", "source": {}}])) == ("user", "멈춰"))
+others = [queued("끝났다", "task-notification", "task-notification"), queued("다른 세션 말", "peer"),
+          queued("ls -al", mode="bash"), queued("앱이 붙인 글", meta=True),
+          queued("<ci-monitor-event>자동 알림", None), queued("하위 에이전트 안", isSidechain=True), queued("  "),
+          {"type": "attachment", "attachment": {"type": "hook_success", "content": "x"}}, {"type": "attachment", "attachment": "깨짐"}]
+check("T2 작업 알림·다른 세션·앱 알림·하위 에이전트·빈 말·다른 첨부는 뺌", [bc.message_of(o) for o in others] == [None] * len(others),
+      [bc.message_of(o) for o in others])
+events = [f'<{tag} id="1">자동 글</{tag}>' for tag in ("side-sessions-event", "artifact-view-context", "ci-monitor-event",
+                                                    "cross-session-message", "task-notification")]
+check("T2b 앱이 사용자 줄에 끼워 넣은 알림 블록은 사람 말이 아님(AI 글의 같은 글자는 그대로)",
+      all(bc.message_of(json.loads(line("user", e, _recent(5)))) is None
+          and bc.message_of(json.loads(line("user", f"{e}\n이어서 해줘", _recent(5)))) == ("user", "이어서 해줘")
+          and bc.message_of(json.loads(line("assistant", e, _recent(5)))) == ("assistant", e) for e in events))
+keep_projects, keep_sources = bc.PROJECTS, bc.CFG.get("dream_sources")
+bc.PROJECTS, bc.CFG["dream_sources"] = T / "midturn-projects", ["claude"]
+qp = bc.PROJECTS / slug(WORK) / f"{uuid.uuid4()}.jsonl"
+qp.parent.mkdir(parents=True)
+qp.write_text("\n".join([line("user", "표를 만들어줘", _recent(50)), line("assistant", "표로 만들고 있습니다.", _recent(45)),
+                         *(json.dumps(queued(t, ts=_recent(40)), ensure_ascii=False, separators=sep)
+                           for t, sep in (("아니 표 말고 목록으로 해", (",", ":")), ("다음부터 항상 목록으로", (", ", ": ")))),
+                         line("assistant", "목록으로 바꿨습니다.", _recent(35))]) + "\n", encoding="utf-8")
+got = [m["text"] for m in bc.read_transcript(qp)[0] if m["role"] == "user"]
+blocks = [r[2] for r in dream.collect(time.time() - 7200)[0]]
+check("T3 기록 읽기·dream 발췌에 들어가고, 바로 앞 답이 함께 붙음",
+      got == ["표를 만들어줘", "아니 표 말고 목록으로 해", "다음부터 항상 목록으로"] and len(blocks) == 3
+      and "A: 표로 만들고 있습니다.\nU: 아니 표 말고 목록으로 해" in blocks[1], (got, len(blocks)))
+# 발췌는 앞 답의 끝 300자, 말의 앞 1500자만 쓴다. 그 경계가 비밀 값 가운데에 걸려도 조각이 나가지 않는다
+qp.write_text("\n".join([line("assistant", "키는 sk-ant-oat01-" + "Zq9x" * 24 + " " + "나" * 250, _recent(30)),
+                         line("user", "가" * 1400 + " eyJ" + "hbGc" * 12 + "." + "eyJz" * 20 + "." + "Zq9x" * 12, _recent(25)),
+                         line("assistant", "비밀번호는 Abcd1234!xyz " + "다" * 290, _recent(20)), line("user", "확인", _recent(15))]) + "\n",
+              encoding="utf-8")
+cut = "".join(r[2] for r in dream.collect(time.time() - 7200)[0])
+check("T4 발췌를 자르는 자리가 비밀 값 가운데여도 조각이 남지 않음",
+      "나" * 250 in cut and "U: 확인" in cut and not [x for x in ("Zq9x", "hbGc", "eyJz", "!xyz") if x in cut], cut[:200])
+bc.PROJECTS = keep_projects
+bc.CFG.pop("dream_sources") if keep_sources is None else bc.CFG.update(dream_sources=keep_sources)
+
+# O. 지난달 파일을 년/월 폴더로 옮긴 볼트: 늦게 온 일지 줄은 옮긴 파일에 붙고, 옮긴 dream 제안도 '이미 제안됨'에 든다
+ov = T / "moved-vault"
+old_day = ov / "10_Daily" / "Journal" / "2026" / "11" / "2026-11-30 세션.md"
+old_day.parent.mkdir(parents=True)
+old_day.write_text("# 2026-11-30 세션\n\n- 09:00 [a] 앞 줄\n", encoding="utf-8")
+wrote = bc.append_journal(ov, _dt.datetime(2026, 11, 30, 18, 0, tzinfo=bc.TZ), "b", "늦게 온 줄")
+fresh = bc.append_journal(ov, _dt.datetime(2026, 12, 1, 9, 0, tzinfo=bc.TZ), "b", "새 날")
+check("O1 옮긴 일지에 이어 쓰고 같은 이름의 새 파일을 만들지 않음, 새 날은 예전 자리",
+      wrote == old_day and old_day.read_text(encoding="utf-8").endswith("- 09:00 [a] 앞 줄\n- 18:00 [b] 늦게 온 줄\n")
+      and fresh.parent.name == "Journal" and len(list(ov.rglob("*세션.md"))) == 2)
+moved_dream = ov / "90_Archive" / "2026" / "12" / f"{bc.now():%Y-%m-%d} dream 규칙 제안.md"
+moved_dream.parent.mkdir(parents=True)
+moved_dream.write_text("---\ntype: dream\n---\n## 1. 추가\n- 규칙: 옮겨 둔 제안\n", encoding="utf-8")
+check("O2 년/월 폴더로 옮긴 dream 제안도 이미 제안됨에", "옮겨 둔 제안" in dream.proposed_before(ov))
+
+outside = T / "outside-journal"
+outside.mkdir()
+(outside / "2026-10-05 세션.md").write_text("# 밖\n\n- 09:00 [a] 밖의 줄\n", encoding="utf-8")
+(outside / "2026-10-05 dream 규칙 제안.md").write_text(f"---\ntype: dream\n---\n- 규칙: 밖의 제안\n", encoding="utf-8")
+(outside / f"{bc.now():%Y-%m-%d} dream 규칙 제안.md").write_text("---\ntype: dream\n---\n- 규칙: 밖의 제안\n", encoding="utf-8")
+for link in (ov / "10_Daily" / "Journal" / "old", ov / "90_Archive" / "old"):
+    if WIN:
+        import _winapi
+        _winapi.CreateJunction(str(outside), str(link))
+    else:
+        link.symlink_to(outside, target_is_directory=True)
+inside = bc.append_journal(ov, _dt.datetime(2026, 10, 5, 10, 0, tzinfo=bc.TZ), "b", "새 줄")
+try:
+    (ov / "10_Daily" / "Journal" / "2026-10-06 세션.md").symlink_to(outside / "2026-10-05 세션.md")
+    bc.append_journal(ov, _dt.datetime(2026, 10, 6, 10, 0, tzinfo=bc.TZ), "b", "새 줄")
+    refused = False
+except OSError:  # 링크라 쓰지 않음. Windows 에서 링크를 만들 권한이 없어도 여기로 온다
+    refused = True
+check("O3 볼트 밖으로 나가는 링크 너머의 일지·제안은 읽지도 고치지도 않음",
+      inside.parent == ov / "10_Daily" / "Journal" and "밖의 줄" not in inside.read_text(encoding="utf-8") and refused
+      and "새 줄" not in (outside / "2026-10-05 세션.md").read_text(encoding="utf-8") and "밖의 제안" not in dream.proposed_before(ov))
+
+# L. 요약용 claude 로그인: 1년짜리 토큰 파일, 끝나기 전 알림, 모델을 부르지 않은 항목이 '로그인 정상'으로 적지 않음
+lspec = importlib.util.spec_from_file_location("bc_login", HOOKS / "brain_common.py")
+lc = importlib.util.module_from_spec(lspec)
+lspec.loader.exec_module(lc)
+lc.TOKEN_FILE, lc.STATE = T / "claude-token", T / "login-state"
+PARENT = {"CLAUDE_CODE_OAUTH_TOKEN": "앱이-넣은-값", "ANTHROPIC_API_KEY": "sk-key", "ANTHROPIC_BASE_URL": "http://127.0.0.1:9"}
+saved_env = {k: os.environ.get(k) for k in PARENT}
+os.environ.update(PARENT)
+no_file = lc.claude_env()
+tok = "sk-ant-oat01-" + "Ab1_" * 12
+shapes = [tok.encode(), b"\xef\xbb\xbf" + tok.encode() + b"\r\n", (tok + "\r\n").encode("utf-16"),
+          (tok[:30] + "\r\n" + tok[30:]).encode()]
+read = []
+for raw in shapes:
+    lc.TOKEN_FILE.write_bytes(raw)
+    read.append(lc.claude_token())
+with_file = lc.claude_env()
+check("L1 토큰은 파일에서만(BOM·UTF-16·끊긴 줄도). 토큰을 쓰면 먼저 쓰이는 API 키와 다른 주소를 빼고, 안 쓰면 그대로 둠",
+      read == [tok] * 4 and with_file["CLAUDE_CODE_OAUTH_TOKEN"] == tok and with_file["BRAIN_JOURNAL"] == "1"
+      and not any(k.startswith("ANTHROPIC_") for k in with_file)
+      and "CLAUDE_CODE_OAUTH_TOKEN" not in no_file and no_file["ANTHROPIC_API_KEY"] == "sk-key")
+for k, val in saved_env.items():
+    os.environ.pop(k) if val is None else os.environ.update({k: val})
+broken = []
+lc._which = lambda name: "claude.exe"
+lc._run_model = fake_run("Invalid auth token · Fix external auth token", 1)
+for raw in ("명령을 붙여 넣음".encode("utf-8"), tok.encode("utf-16-le"), tok.encode()):
+    lc.TOKEN_FILE.write_bytes(raw)
+    try:
+        lc.ask_model("s", "p")
+        broken.append("통과")
+    except Exception as e:  # noqa: BLE001 — 어떤 예외인지 본다
+        broken.append(type(e).__name__ if tok not in str(e) and "명령" not in str(e) else "값이 샘")
+check("L1b 토큰 모양이 아니거나 CLI 가 토큰을 거절하면 로그인 문제로(항목을 버리지 않게), 내용은 내지 않음", broken == ["AuthError"] * 3, broken)
+lc.TOKEN_FILE.write_text(tok, encoding="utf-8")
+os.utime(lc.TOKEN_FILE, (time.time() - 100 * 86400,) * 2)
+tok_end = lc.claude_login_end()
+lc.TOKEN_FILE.write_text(" \n", encoding="utf-8")
+blank = lc.claude_token() is None
+lc.TOKEN_FILE.unlink()
+check("L2 토큰은 파일을 만든 날부터 1년, 빈 파일은 없는 것", blank and round((tok_end - lc.now()).total_seconds() / 86400) == 265, tok_end)
+
+if WIN:
+    trap, real_bin = T / "trap-repo", T / "real-bin"
+    for folder in (trap, trap / "bin", real_bin):
+        folder.mkdir()
+        for name in ("claude", "codex"):
+            (folder / f"{name}.cmd").write_text("@exit 0\n", encoding="utf-8")
+    rooted = os.path.splitdrive(str(trap / "bin"))[1]  # "/bin" 처럼 드라이브가 없는 항목
+    probe = ("import json, os, shutil, sys; sys.path.insert(0, sys.argv[1]); import brain_common as bc; out = []\n"
+             "bc._run_model = lambda cmd, *a, **k: used.append(cmd[0]) or (_ for _ in ()).throw(OSError())\n"
+             "for first in ('', '.', 'bin', sys.argv[3]):\n"
+             "    os.environ['PATH'] = first + os.pathsep + sys.argv[2]; used = [bc._which('claude'), bc.codex_exe()]\n"
+             "    bc.note_login_end()\n"
+             "    try: bc.ask_model('s', 'p')\n"
+             "    except bc.TransientError: pass\n"
+             "    out.append([shutil.which('claude'), used])\n"
+             "os.environ['PATH'] = ''; out.append([shutil.which('claude'), [bc._which('claude')]])\n"
+             "print(json.dumps(out))")
+    runs = []
+    for flag in (None, "1"):  # 이 변수가 있으면 Python 3.12 부터는 현재 폴더를 먼저 보지 않는다. 옛 Python 과 다른 도구에는 없다
+        penv = {k: val for k, val in os.environ.items() if k.lower() != "nodefaultcurrentdirectoryinexepath"}
+        penv.update({"NoDefaultCurrentDirectoryInExePath": flag} if flag else {}, SECOND_BRAIN_HOME=str(T / "probe-home"))
+        r = subprocess.run([sys.executable, "-c", probe, str(HOOKS), str(real_bin), rooted], cwd=trap, env=penv,
+                           capture_output=True, text=True)
+        runs.append(json.loads(r.stdout or "[]") or r.stderr[-300:])
+    good = [str(real_bin / f"{name}.CMD").lower() for name in ("claude", "codex", "claude", "claude")]
+    check("L2b 세션을 연 저장소·상대 경로·드라이브 없는 경로에 든 claude·codex 는 쓰지 않고 PATH 의 것을 씀(찾는 곳마다)",
+          all([[x.lower() for x in used] for _, used in run[:4]] == [good] * 4 and run[4][1] == [None] for run in runs)
+          and not os.path.splitdrive(runs[0][0][0])[0], runs)
+
+# 로그인이 끝나는 때는 떼어 낸 dream 프로세스가 적고, 세션 시작 알림은 적힌 것만 읽는다
+fake_cli = T / ("status.cmd" if WIN else "status.sh")
+(T / "status.py").write_text("import json, os, sys, time\nassert sys.argv[1:] == ['auth', 'status']\n"
+                             "json.dump([os.getcwd(), sorted(k for k in os.environ if k.startswith('CLAUDE'))], open(os.environ['FAKE_SEEN'], 'w'))\n"
+                             "time.sleep(float(os.environ.get('FAKE_SLEEP', 0)))\n"
+                             "print(os.environ['FAKE_STATUS'])\n", encoding="utf-8")
+fake_cli.write_text(f'@"{sys.executable}" "%~dp0status.py" %*\n' if WIN
+                    else f'#!/bin/sh\n"{sys.executable}" "$(dirname "$0")/status.py" "$@"\n', encoding="utf-8")
+fake_cli.chmod(0o755)
+real_run = importlib.util.module_from_spec(lspec)
+lspec.loader.exec_module(real_run)
+real_run.TOKEN_FILE, real_run.STATE, real_run._which = lc.TOKEN_FILE, lc.STATE, lambda name: str(fake_cli)
+
+
+os.environ.update(FAKE_SEEN=str(T / "status-seen.json"), CLAUDE_CODE_OAUTH_TOKEN="앱이-넣은-값")
+
+
+def noted(status, **kw):
+    os.environ["FAKE_STATUS"] = status
+    real_run.note_login_end(**kw)
+    return real_run.load_state("login").get("ends")
+
+
+END = '{"loggedIn": true, "loginExpiresAt": "2027-01-21T21:46:06.495Z"}'
+first_end = noted(END)
+seen_cwd, seen_env = json.loads((T / "status-seen.json").read_text(encoding="utf-8"))
+unknown = [noted(x) for x in ('{"loggedIn": true}', "Not logged in", "[]", '{"loginExpiresAt": "9999-12-31T23:59:59Z"}')]
+noted(END)
+os.environ["FAKE_SLEEP"] = "8"
+slow_start = time.monotonic()
+after_slow = noted(END.replace("2027", "2028"), timeout=1)
+slow = time.monotonic() - slow_start
+os.environ.pop("FAKE_SLEEP")
+real_run.TOKEN_FILE.write_text(tok, encoding="utf-8")
+with_token = noted(END)
+real_run.TOKEN_FILE.unlink()
+noted(END)
+real_run.CFG["model_backend"] = "codex"
+with_codex = noted(END)
+check("L3 끝나는 때를 적음: 옛 CLI·로그인 안 됨·이상한 날짜·토큰·codex 면 비우고, 느리면 끝내고 앞의 값을 남김",
+      first_end == "2027-01-22T06:46+09:00" and unknown == [None] * 4 and after_slow == first_end and slow < 6
+      and with_token is None and with_codex is None, (first_end, unknown, after_slow, with_token, with_codex, round(slow, 1)))
+check("L3a CLI 는 저장소가 아니라 hook 폴더에서, 앱이 넣은 CLAUDE* 없이 부름",
+      os.path.normcase(os.path.realpath(seen_cwd)) == os.path.normcase(os.path.realpath(HOOKS)) and seen_env == ["CLAUDE_CONFIG_DIR"],
+      (seen_cwd, seen_env))
+os.environ.pop("CLAUDE_CODE_OAUTH_TOKEN")
+
+# 세션 시작·끝의 떼어 낸 프로세스가 실제로 적고, 확인이 고장 나도 대기열은 처리한다
+journal_hook = load("brain-journal")
+keep_which, keep_drain, keep_sleep, drained = bc._which, bc.drain_queue, time.sleep, []
+bc._which, bc.drain_queue, time.sleep = (lambda name: str(fake_cli)), (lambda name: drained.append(name)), (lambda s: None)
+bc.note_login_end = real_note
+ends = []
+for worker in (dream.worker, journal_hook.worker):
+    bc.save_state("login", {})
+    worker()
+    ends.append(bc.load_state("login").get("ends"))
+bc._run_model, keep_run = (lambda *a, **k: (_ for _ in ()).throw(RuntimeError("확인 고장"))), bc._run_model
+for worker in (dream.worker, journal_hook.worker):
+    worker()
+bc._run_model, bc._which, bc.drain_queue, time.sleep = keep_run, keep_which, keep_drain, keep_sleep
+bc.note_login_end = lambda *a, **k: None
+os.environ.pop("FAKE_STATUS")
+check("L3b 세션 시작·끝에서 끝나는 때를 적고, 확인이 고장 나도 앞의 값을 남기고 대기열 처리는 계속",
+      ends == [first_end] * 2 and bc.load_state("login").get("ends") == first_end and drained == ["dream", "journal"] * 2
+      and "로그인이 끝나는 때를 확인하지 못함: RuntimeError" in (T / "logs" / "brain-common.log").read_text(encoding="utf-8"), (ends, drained))
+bc.save_state("login", {})
+
+lhome = T / "login-home"
+lhome.mkdir()
+
+
+def login_lines(days=None, clear=True, **auth):
+    """로그인이 days 일 뒤 끝난다고 적혀 있을 때 알림 hook 이 낸 로그인·토큰·막힌 대기열 줄."""
+    state = lhome / "state"
+    state.mkdir(exist_ok=True)
+    if clear:
+        (state / "remind.json").unlink(missing_ok=True)
+    ends = None if days is None else (bc.now() + _dt.timedelta(days=days)).isoformat(timespec="minutes")
+    (state / "login.json").write_text(json.dumps({"ends": ends}), encoding="utf-8")
+    (state / "auth.json").write_text(json.dumps(auth), encoding="utf-8")
+    return [ln for ln in reminder(dict(os.environ, SECOND_BRAIN_HOME=str(lhome))).splitlines() if "요약용" in ln or "2일 넘게" in ln]
+
+
+def token_age(days):
+    (lhome / "claude-token").write_text(tok, encoding="utf-8")
+    os.utime(lhome / "claude-token", (time.time() - days * 86400,) * 2)
+
+
+near, again = login_lines(9), login_lines(9, clear=False)
+until = (bc.now() + _dt.timedelta(days=6)).date()
+check("L4 로그인이 끝나 가면 멈추기 전에 며칠까지인지 알리고, 같은 날 두 번 알리지 않음",
+      len(near) == 1 and f"{until.month}월 {until.day}일 전에 터미널에서 claude auth login" in near[0] and again == [], (near, again))
+check("L4b 아직 멀었거나, 모르거나, 적힌 날이 이미 지났으면(낡은 기록) 조용하고, 언제든 끊길 수 있는 때는 '되도록 오늘'",
+      login_lines(20) == login_lines() == login_lines(-2) == [] and all("되도록 오늘 터미널에서" in "".join(login_lines(d)) for d in (3, 1)))
+(lhome / "config.json").write_text('{"model_backend": "codex"}', encoding="utf-8")
+codex_quiet = login_lines(9)
+(lhome / "config.json").unlink()
+check("L4c 요약 도구가 codex 면 쓰지 않는 claude 로그인 이야기를 하지 않음", codex_quiet == [], codex_quiet)
+old_fail = (bc.now() - _dt.timedelta(hours=3)).isoformat(timespec="minutes")
+failed = login_lines(9, failed_at=old_fail, message="x")
+check("L5 이미 풀렸으면 풀렸다는 안내만", len(failed) == 1 and "풀려 있어" in failed[0], failed)
+token_age(30)
+token_failed = login_lines(9, failed_at=old_fail, message="x")
+token_age(360)
+token_near = login_lines(90)
+check("L6 토큰을 쓰면 토큰 이야기로: 맞지 않을 때와 1년이 다 될 때, 토큰 값은 내지 않음",
+      len(token_failed) == 1 and "claude setup-token" in token_failed[0] and "claude-token" in token_failed[0]
+      and len(token_near) == 1 and "claude setup-token" in token_near[0] and tok not in token_failed[0] + token_near[0],
+      (token_failed, token_near))
+token_age(0)
+# 그동안 대기열이 오래 막혀 있었어도 '요약이 멈춰 있습니다'로 말하지 않는다: 까닭을 알고, 이 세션의 dream 이 곧 처리한다
+(lhome / "state" / "queue").mkdir()
+old_item = {"session_id": "old", "queued_at": (bc.now() - _dt.timedelta(days=4)).isoformat()}
+(lhome / "state" / "queue" / "old.json").write_text(json.dumps(old_item), encoding="utf-8")
+check("L6b 풀린 뒤에 새 토큰을 넣었으면, 아직 불러 보지 않은 토큰을 맞지 않다고 하지 않음", login_lines(9, failed_at=old_fail, message="x") == [])
+token_age(30)
+stuck_same_day = [login_lines(failed_at=old_fail, message="x"), login_lines(clear=False, failed_at=old_fail, message="x")]
+stuck_unknown = login_lines()
+token_age(2)  # 새 토큰을 넣고 이틀이 지나도록 그대로다(부르지도 못함)
+stuck_after = login_lines(failed_at=(bc.now() - _dt.timedelta(days=5)).isoformat(timespec="minutes"), message="x")
+check("L6d 새 토큰을 넣은 뒤에도 계속 막혀 있으면 조용히 있지 않음", len(stuck_after) == 1 and "2일 넘게" in stuck_after[0], stuck_after)
+check("L6c 오래 막힌 대기열: 로그인 탓이면 로그인 안내 하나만, 까닭을 모르면 로그를 보자고 제안",
+      [len(x) for x in stuck_same_day] == [1, 0] and len(stuck_unknown) == 1 and "2일 넘게" in stuck_unknown[0], (stuck_same_day, stuck_unknown))
+
+for stale in bc.queue_items():
+    stale.unlink()
+skip_id = str(uuid.uuid4())
+skip_p = T / "proj" / f"{skip_id}.jsonl"
+skip_p.write_text(line("user", "짧은 말", "2026-10-16T00:01:00Z") + "\n", encoding="utf-8")
+bc.note_auth(False, "로그인 풀림")
+bc.enqueue(skip_id, skip_p, None, "test")
+bc.drain_queue("journal")
+kept_fail = bool(bc.load_state("auth").get("failed_at"))
+
+
+def limited(*a, **k):
+    raise bc.TransientError("usage limit")
+
+
+# 로그인은 고쳤는데 다른 까닭(사용량 한도)으로 실패한다: '풀렸다'는 옛 기록이 남으면 틀린 안내가 되풀이되거나 아무 안내도 없다
+bc.ask_model = limited
+lim_id, lim_p = session()
+bc.enqueue(lim_id, lim_p, None, "test")
+after_limit = [bc.drain_queue("journal"), bc.load_state("auth")]
+for run in (dream.daily, dream.weekly):
+    bc.note_auth(False, "로그인 풀림")
+    keep_state, keep_rules, keep_collect = bc.load_state("dream"), dream.dream_rules, dream.collect
+    dream.dream_rules = lambda: ["- 규칙"] * 5
+    dream.collect = lambda *a, **k: ([(bc.now(), "p", "### 말\n", "s")], {"p": set()}, 0)
+    bc.save_state("dream", {})
+    run(v)
+    after_limit.append(bc.load_state("auth"))
+    dream.dream_rules, dream.collect = keep_rules, keep_collect
+    bc.save_state("dream", keep_state)
+check("L8 로그인 말고 다른 까닭으로 실패하면 '로그인 풀림' 기록을 지움(일지·dream·정리)", after_limit == ["transient", {}, {}, {}], after_limit)
+for stale in bc.queue_items():
+    stale.unlink()
+bc.note_auth(False, "로그인 풀림")
+bc.ask_model = fake
+ok_id, ok_p = session()
+bc.enqueue(ok_id, ok_p, None, "test")
+bc.drain_queue("journal")
+check("L7 모델을 부르지 않은 항목은 '로그인 풀림'을 지우지 않고, 실제로 요약되면 지움",
+      kept_fail and not bc.queue_items() and not bc.load_state("auth"))
 
 # H. sb lint 로 hook 이 만든 파일 형식 확인
 r = subprocess.run([sys.executable, str(SB), "lint", str(jp), *map(str, files)], capture_output=True,

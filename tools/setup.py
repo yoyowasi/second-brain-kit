@@ -5,12 +5,14 @@ Python 3.9+, 표준 라이브러리만. install.ps1·install.sh 는 이 파일�
                                 [--vault DIR] [--python CMD] [--home DIR] [--claude-dir DIR] [--codex-home DIR]
                                 [--codex] [--antigravity] [--all]
   python tools/setup.py remove  [--home DIR] [--claude-dir DIR] [--codex-home DIR]
+  python tools/setup.py token   요약에만 쓸 1년짜리 토큰(`claude setup-token`)을 받아 한 번 불러 확인하고 ~/.second-brain/claude-token 에 넣음
 
 stdin 이 터미널이 아니거나 --yes 면 묻지 않는다(기본값: 이전 config.json 값 > 찾은 값, 플래그가 우선). 첫 질문에서 입력이
 바로 끝나도(EOF — Windows 는 NUL 도 터미널로 본다) 묻지 않는 쪽으로 간다.
 여러 번 실행해도 결과가 같다. 파일은 고치기 전에 `.bak-<날짜시각>` 으로 남긴다.
 """
 import argparse
+import contextlib
 import dataclasses
 from dataclasses import dataclass
 import json
@@ -21,6 +23,7 @@ import shlex
 import shutil
 import subprocess
 import sys
+import time
 from typing import Callable, Dict, List, Mapping, Optional, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -35,6 +38,7 @@ RULE_LINE = re.compile(r"^- \[L\d+\] ")
 SOURCE_DREAM = re.compile(r"(?m)^source:[ \t]*dream[ \t]*\r?$")
 FEEDBACK = re.compile(r"(?m)^[ \t]*type:[ \t]*feedback[ \t]*\r?$")
 DEFAULT_CLAUDE_MODEL = "haiku"
+TOKEN_NAME = "claude-token"  # ~/.second-brain 아래. hooks/brain_common.py 의 TOKEN_FILE 과 같은 이름
 FAIL = "실패: "  # apply 가 돌려주는 안내 줄 중 이 접두어로 시작하면 설치를 실패로 본다(main 이 종료 코드 3)
 AGENT_NAMES = ("claude", "codex")
 JOURNAL_DEFAULT = ["claude", "codex"]  # hooks/brain_common.journal_source_on 의 기본값(에이전트와 상관없음)
@@ -95,8 +99,24 @@ def _sb_home(home: Path, env: Mapping[str, str]) -> Path:
 def _hook_path(home: Path) -> str:
     """hook(brain_common)이 실행 파일을 찾는 PATH: ~/.local/bin·/opt/homebrew/bin·/usr/local/bin·/usr/bin·/bin 을 앞에 둔다
     (hook 과 떼어 낸 프로세스는 셸 설정을 읽지 않아 brain_common 이 이렇게 붙인다)."""
-    extra = [str(home / ".local" / "bin"), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
+    extra = [str(home / ".local" / "bin")] + ([] if os.name == "nt" else ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"])
     return os.pathsep.join(extra + [os.environ.get("PATH", "")])
+
+
+def _which(name: str, home: Path) -> Optional[str]:
+    """hook(brain_common._which)과 같은 곳에서 찾은 실행 파일. Windows 의 shutil.which 는 현재 폴더와 상대 PATH 항목도 봐서,
+    설치 명령을 친 폴더(남의 저장소일 수 있다)에 든 codex.cmd 가 실행될 수 있다."""
+    def full(path):
+        return os.path.isabs(path) and bool(os.path.splitdrive(path)[0])
+    found = shutil.which(name, path=_hook_path(home))
+    if os.name != "nt" or not found or full(found):
+        return found
+    for folder in _hook_path(home).split(os.pathsep):
+        for ext in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(os.pathsep):
+            path = os.path.join(folder.strip('"'), name + ext)
+            if full(path) and os.path.isfile(path):
+                return path
+    return None
 
 
 def _find_codex(config: dict, env: Mapping[str, str], home: Optional[Path] = None) -> Tuple[Optional[str], bool]:
@@ -105,7 +125,7 @@ def _find_codex(config: dict, env: Mapping[str, str], home: Optional[Path] = Non
     configured = config.get("codex_exe")
     if configured and Path(str(configured)).expanduser().is_file():
         return str(Path(str(configured)).expanduser()), False
-    found = shutil.which("codex", path=_hook_path(home or Path.home()))
+    found = _which("codex", home or Path.home())
     if found:
         return found, False
     local = env.get("LOCALAPPDATA")
@@ -119,7 +139,7 @@ def _find_codex(config: dict, env: Mapping[str, str], home: Optional[Path] = Non
 
 def _find_claude(home: Path) -> Optional[str]:
     """hook(brain_common._ask_claude)과 같은 곳에서 claude CLI 를 찾는다(_hook_path)."""
-    return shutil.which("claude", path=_hook_path(home))
+    return _which("claude", home)
 
 
 def _codex_models(codex_home: Path) -> List[str]:
@@ -740,8 +760,12 @@ def _hook_check(a: Answers, vault: Optional[Path], hook_dir: Path) -> str:
 def _login_note(d: Detected, a: Answers, hook_dir: Path) -> str:
     logs = f"{hook_dir} 의 brain-journal.log·brain-dream.log"
     if a.model_backend == "claude":
+        if _token_bytes(d.sb_home):
+            return (f"요약에 쓰는 claude CLI 로그인: {d.sb_home / TOKEN_NAME} 의 토큰을 쓴다(만든 날부터 1년). "
+                    "끝나기 며칠 전에 [brain] 줄이 알린다")
         return ("요약에 쓰는 claude CLI 로그인: 터미널에서 Claude Code 에 로그인해 쓰고 있으면 할 일이 없다. 데스크톱 앱·IDE 에서만 "
-                "로그인했다면 터미널에서 `claude auth login` 을 한 번 한다(앱 로그인과 따로다)")
+                "로그인했다면 터미널에서 `claude auth login` 을 한 번 한다(앱 로그인과 따로다). 이 로그인은 쓰고 있어도 정해진 날에 "
+                "끝난다. 매번 다시 하지 않으려면 README 자동 기록의 '1년짜리 토큰' 을 둔다")
     if d.codex_exe and d.codex_exe_bundled:  # 터미널 codex 없이 Codex 앱만 쓰는 PC
         return (f"요약에 쓰는 codex 는 Codex 앱에 든 실행 파일이다({d.codex_exe}). 앱 로그인을 요약 실행이 같이 쓰는지는 "
                 f"확인하지 못했다: 위 '손으로 한 번 돌리기' 뒤 {logs} 에 '로그인 필요' 가 나오면 PowerShell 에서 "
@@ -836,7 +860,7 @@ def _lower(value: str) -> str:
 
 def _parse(argv) -> argparse.Namespace:
     ap = argparse.ArgumentParser(description="세컨드 브레인 설치(대화형)")
-    ap.add_argument("action", choices=("install", "remove"))
+    ap.add_argument("action", choices=("install", "remove", "token"))
     ap.add_argument("--yes", action="store_true", help="묻지 않고 기본값으로 진행")
     ap.add_argument("--agents", help="쉼표로: claude,codex")
     ap.add_argument("--model-backend", type=_lower, choices=AGENT_NAMES)  # --agents 처럼 대소문자를 가리지 않는다
@@ -869,10 +893,212 @@ def _remove(home: Path, claude: Path, codex_home: Path) -> int:
     else:
         cs.save(path, raw, cs.dump(data), "settings.json")
     cx.remove_hooks(codex_home)
+    token = sb_home / TOKEN_NAME
     print("남은 것(필요하면 직접 지운다, 자동으로 지우지 않음): "
-          f"{hook_dir}, {sb_home / 'state'}, {sb_home / 'config.json'}, "
-          f"{claude / 'skills'} 의 second-brain·inbox·init-project, {home / '.agents' / 'skills'} 의 같은 스킬, "
+          f"{hook_dir}, {sb_home / 'state'}, {sb_home / 'config.json'}, " + (f"{token}(요약용 토큰), " if token.exists() else "")
+          + f"{claude / 'skills'} 의 second-brain·inbox·init-project, {home / '.agents' / 'skills'} 의 같은 스킬, "
           f"{claude / 'CLAUDE.md'}·{codex_home / 'AGENTS.md'} 의 {cs.BLOCK_START} ~ {cs.BLOCK_END} 구역")
+    return 0
+
+
+def _token_bytes(sb_home: Path) -> bytes:
+    """토큰 파일의 내용(앞뒤 공백 뺌). 없거나 비었으면 b"" — hook 도 빈 파일은 없는 것으로 본다."""
+    try:
+        return (sb_home / TOKEN_NAME).read_bytes().strip()
+    except OSError:
+        return b""
+
+
+def _write_token(path: Path, data: bytes, waits: Tuple[float, ...] = (0.2, 0.5, 1, 2)) -> None:
+    """나만 읽게(macOS·Linux 0600) 임시 파일에 쓴 뒤 바꾼다. Windows 는 다른 프로그램이 잠깐 열고 있어도 막히므로 조금 기다려 본다."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        with os.fdopen(os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as f:
+            f.write(data)
+        for wait in (*waits, None):
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError:
+                if wait is None:
+                    raise
+                time.sleep(wait)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
+
+
+def _real_terminal() -> bool:
+    """사람이 칠 수 있는 터미널인가. Windows 는 NUL 도 터미널이라고 답해서(AI 도구 셸) 콘솔인지 따로 묻는다."""
+    if _stdin_state() != "tty":
+        return False
+    if os.name != "nt":
+        return True
+    import ctypes
+    import msvcrt
+    handle, mode = ctypes.c_void_p(msvcrt.get_osfhandle(sys.stdin.fileno())), ctypes.c_ulong()
+    return bool(ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(mode)))
+
+
+def _joined(lines) -> str:
+    """붙여 넣은 줄에서 토큰을 잇는다: 터미널 폭에서 끊긴 토큰은 두 줄로 온다. `claude setup-token` 화면에는 토큰 위아래에 빈 줄을 두고
+    안내문이 있어서, 토큰 앞의 빈 줄과 안내문은 건너뛰고 토큰 뒤의 빈 줄이나 안내문에서 끝낸다. 토큰이 나오지 않은 채 빈 줄이
+    거듭되면 읽은 글을 돌려준다(토큰이 아니라고 알리게)."""
+    text = other = ""
+    blank = 0
+    for line in lines:
+        words = line.split()
+        blank = 0 if words else blank + 1
+        if len(words) == 1 and (text or len(words[0]) >= 20):
+            text += words[0]
+        elif text or blank > (1 if other else 2):
+            break
+        else:
+            other += "".join(words)
+    return text or other
+
+
+def _console_lines(getwch):
+    """Windows 콘솔 입력을 화면에 보이지 않게 한 줄씩."""
+    line = last = ""
+    while True:
+        c = getwch()
+        if c == "\x03":
+            raise KeyboardInterrupt
+        if c in "\r\n":
+            if not (c == "\n" and last == "\r"):  # CRLF 는 한 줄
+                yield line
+                line = ""
+        elif c == "\b":
+            line = line[:-1]
+        elif c in "\x00\xe0":  # 화살표·Insert·F 키는 두 글자로 온다
+            getwch()
+        elif c >= " ":  # Ctrl+V 처럼 글자가 아닌 키는 뺀다
+            line += c
+        last = c
+
+
+@contextlib.contextmanager
+def _hidden_input():
+    """이 안에서 친 글은 화면에 보이지 않고, 읽지 않은 것은 끝날 때 버린다. 입력받을 때만 감싸면 확인하는 1분 사이에 한 번 더 붙여 넣은
+    토큰이 셸로 넘어가 화면과 명령 기록에 남는다. getpass 를 줄마다 부르면 macOS·Linux 는 둘째 줄을 잃는다."""
+    if os.name == "nt":
+        import msvcrt
+        try:
+            yield
+        finally:
+            quiet = 0
+            while quiet < 3:  # 뒤늦게 들어오는 글도 있어 잠잠해질 때까지
+                if msvcrt.kbhit():
+                    msvcrt.getwch()
+                    quiet = 0
+                else:
+                    time.sleep(0.1)
+                    quiet += 1
+        return
+    import termios
+    fd = sys.stdin.fileno()  # 터미널인 것은 _real_terminal 이 봤다
+    shown = termios.tcgetattr(fd)
+    try:
+        termios.tcsetattr(fd, termios.TCSAFLUSH, shown[:3] + [shown[3] & ~termios.ECHO] + shown[4:])
+        yield
+    finally:
+        try:
+            time.sleep(0.3)  # 뒤늦게 들어온 글까지 아래 TCSAFLUSH 가 버리게
+        finally:
+            termios.tcsetattr(fd, termios.TCSAFLUSH, shown)
+
+
+def _read_secret(prompt: str) -> str:
+    """붙여 넣은 토큰을 읽는다. _hidden_input 안에서만 부른다."""
+    print(prompt, end="", flush=True)
+    try:
+        if os.name == "nt":
+            import msvcrt
+            return _joined(_console_lines(msvcrt.getwch))
+        with open(sys.stdin.fileno(), "rb", buffering=0, closefd=False) as tty:
+            return _joined(line.decode("utf-8", "replace") for line in iter(tty.readline, b""))
+    finally:
+        print()
+
+
+# hook 과 똑같은 코드·설정으로 요약 모델을 한 번 부른다. 토큰은 아직 파일에 넣지 않고 환경 변수로 넘긴다. 값은 내지 않는다
+_TRY_TOKEN = """import os, sys
+sys.stdout.reconfigure(encoding="utf-8")
+sys.path.insert(0, sys.argv[1])
+import brain_common as bc
+token = os.environ.pop("BRAIN_TRY_TOKEN")
+bc.claude_token = lambda: token
+try:
+    bc.ask_model("한 단어로만 답한다.", "안녕", timeout=60)
+except bc.AuthError as e:
+    print(e)
+    sys.exit(3)
+except bc.TransientError as e:
+    print(e)
+    sys.exit(4)
+"""
+
+
+def _try_token(sb_home: Path, token: str) -> Tuple[int, str]:
+    """(0 됨 · 3 맞지 않음 · 4 지금은 모름 · 그 밖은 확인 코드가 깨짐, CLI 가 한 말)."""
+    hooks = str(KIT / "hooks")
+    env = dict(os.environ, SECOND_BRAIN_HOME=str(sb_home), BRAIN_TRY_TOKEN=token)
+    try:
+        # -I 와 cwd: 이 명령을 친 폴더(남의 저장소일 수 있다)에 든 json.py·taskkill.exe 같은 파일이 실행되지 않게
+        r = subprocess.run([sys.executable, "-I", "-B", "-c", _TRY_TOKEN, hooks], cwd=hooks, env=env, stdin=subprocess.DEVNULL,
+                           capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+    except subprocess.TimeoutExpired:
+        return 4, "시간 초과"
+    return r.returncode, (r.stdout or r.stderr or "").strip()[-200:]
+
+
+def _token(sb_home: Path, reader: Callable[[str], str] = _read_secret) -> int:
+    """1년짜리 토큰을 받아 한 번 불러 보고, 맞을 때만 넣는다. 잘리거나 엉뚱한 글이 들어가면 멀쩡하던 요약까지 멈추므로 쓰던
+    토큰은 확인이 끝난 뒤에 바꾼다. 사용량 한도처럼 지금 확인할 수 없을 때는 모양이 토큰 하나와 꼭 맞으면 넣는다(다시 볼 수 없다)."""
+    path = sb_home / TOKEN_NAME
+    if _read_json(sb_home / "config.json").get("model_backend") == "codex":
+        print("요약 도구가 codex 라 이 토큰을 쓰지 않습니다. 아무것도 바꾸지 않았습니다.")
+        return 2
+    if not _real_terminal():
+        print("터미널에서 직접 실행하세요(Windows 는 PowerShell. Git Bash 창에서는 받지 못합니다). 토큰은 비밀번호와 같으니 AI 대화나 다른 프로그램으로 넘기지 않습니다.")
+        return 2
+    try:
+        with _hidden_input():
+            token = reader("토큰을 붙여 넣고(Windows 는 오른쪽 클릭) Enter 를 두 번 누르세요. 화면에는 보이지 않습니다: ")
+            if not token:
+                print("받은 것이 없어 아무것도 바꾸지 않았습니다.")
+                return 2
+            if not re.fullmatch(r"[!-~]{40,}", token):
+                print(f"토큰 모양이 아니라 아무것도 바꾸지 않았습니다(글자 {len(token)}개). `claude setup-token` 이 보여 준 토큰만 복사하세요.")
+                return 2
+            print("받았습니다. 이 토큰으로 요약 도구를 한 번 불러 확인합니다(1분 안). 다시 붙여 넣지 말고 기다리세요.", flush=True)
+            code, said = _try_token(sb_home, token)
+    except (EOFError, KeyboardInterrupt):
+        print("취소했습니다. 아무것도 바꾸지 않았습니다.")
+        return 2
+    if code not in (0, 4):
+        print(("맞지 않는 토큰이라" if code == 3 else "확인하는 코드가 실패해") + f" 아무것도 바꾸지 않았습니다: {said}")
+        return 3
+    if code and not re.fullmatch(r"sk-ant-(?!.*sk-ant-)[A-Za-z0-9_.-]{40,}", token):
+        print(f"지금은 확인할 수 없고({said}) 모양도 토큰 하나와 달라 아무것도 바꾸지 않았습니다. 토큰만 복사해 다시 하세요.")
+        return 3
+    if _token_bytes(sb_home) != token.encode("ascii"):  # 끝나는 날은 파일 시각으로 센다. 같은 토큰을 다시 쓰면 그날이 뒤로 밀린다
+        try:
+            _write_token(path, (token + "\n").encode("ascii"))
+        except OSError as e:
+            print(f"토큰 파일에 쓰지 못했습니다({e.strerror or type(e).__name__}): {path}\n읽기 전용인지, 다른 프로그램이 열고 있는지 본 뒤 "
+                  "다시 실행해 같은 토큰을 붙여 넣으세요.")
+            return 3
+    print(f"넣었지만 지금은 확인하지 못했습니다({said}). 다음 세션을 시작할 때 다시 부릅니다: {path}" if code
+          else f"확인하고 넣었습니다: {path}")
+    try:
+        known = "TOKEN_FILE" in (sb_home / "hooks" / "brain_common.py").read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        known = False
+    print("일지·dream 요약이 이 토큰을 씁니다. 1년 뒤 끝나기 전에 [brain] 줄이 알려 줍니다. 그만 쓰려면 이 파일을 지웁니다." if known
+          else "주의: 설치된 hook 이 아직 이 토큰을 모릅니다. 설치 스크립트를 다시 실행해야 일지·dream 요약이 이 토큰을 씁니다.")
     return 0
 
 
@@ -962,6 +1188,8 @@ def main(argv=None) -> int:
     codex_home = Path(a.codex_home or os.environ.get("CODEX_HOME") or home / ".codex").expanduser()
     if a.action == "remove":
         return _remove(home, claude, codex_home)
+    if a.action == "token":
+        return _token(_sb_home(home, os.environ))
     d = detect(home, claude, codex_home, os.environ)
     if a.codex or a.all:
         d = dataclasses.replace(d, codex=True)

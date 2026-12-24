@@ -23,6 +23,7 @@ def worker():
     time.sleep(3)  # transcript 는 비동기로 기록된다. 마지막 메시지가 파일에 닿을 시간을 준다.
     try:
         with bc.Lock():
+            bc.note_login_end()  # 그 세션에서 다시 로그인했으면 다음 날 첫 알림이 옛 날짜로 나오지 않게
             bc.drain_queue(NAME)
     except TimeoutError as e:
         bc.log(NAME, f"{e} — 대기열에 남겨 다음 실행이 처리")

@@ -616,19 +616,30 @@ def cmd_where(a):
     print(f"skill: {SKILL_DIR}")
 
 
+DAY_NAME = re.compile(r"\d{4}-\d{2}-\d{2}")
+
+
+def dated(vault, folder, name):
+    """날짜 파일의 경로. 지난달 파일을 하위 폴더(예: 10_Daily/2026/11/)로 옮겨 두었으면 그곳, 없으면 folder 바로 아래."""
+    path = folder / name
+    if path.exists():
+        return path
+    return min((p for p in walk_files(folder, obsidian_root(vault), suffix=".md") if p.name == name), default=path)
+
+
 def cmd_today(a):
     vault = resolve_vault()
     d = parse_date(a.date) if a.date else now().date()
     week, monday, sunday = iso_week(d)
-    daily = folder_of(vault, "daily") / f"{d}.md"
-    weekly = folder_of(vault, "weekly") / f"{week}.md"
+    daily = dated(vault, folder_of(vault, "daily"), f"{d}.md")
+    weekly = dated(vault, folder_of(vault, "weekly"), f"{week}.md")
     print(f"date: {d} ({'월화수목금토일'[d.weekday()]})")
     print(f"now: {now():%Y-%m-%dT%H:%M}")
     print(f"iso_week: {week}  start: {monday}  end: {sunday}")
     print(f"prev: {d - dt.timedelta(days=1)}  next: {d + dt.timedelta(days=1)}")
     print(f"daily: {daily}  exists={daily.exists()}")
     print(f"weekly: {weekly}  exists={weekly.exists()}")
-    journal = vault / "10_Daily" / "Journal" / f"{d} 세션.md"
+    journal = dated(vault, vault / "10_Daily" / "Journal", f"{d} 세션.md")
     print(f"journal: {journal}  exists={journal.exists()}  (hook 자동 일지 — 읽기만)")
     for label, pattern in CFG.get("today_sources", {}).items():  # 예: {"업무 일지": "../업무 일지/%Y-%m-%d.md"}
         p = obsidian_root(vault) / d.strftime(pattern)
@@ -682,7 +693,10 @@ def cmd_tasks(a):
     root = obsidian_root(vault)
     today = now().date()
     rows = []
-    for p in sorted(walk_files(folder_of(vault, "daily"), root, recursive=False, suffix=".md")):
+    # 하위 폴더까지: 지난달 노트를 10_Daily/2026/11/ 처럼 옮겨도 남은 할 일이 보이게(세션 일지·주간 노트는 이름이 날짜가 아니다)
+    for p in sorted(walk_files(folder_of(vault, "daily"), root, suffix=".md"), key=lambda p: p.stem):
+        if not DAY_NAME.fullmatch(p.stem):  # fromisoformat 은 Python 3.11 부터 2026-W49 도 날짜로 읽는다
+            continue
         try:
             d = dt.date.fromisoformat(p.stem)
         except ValueError:
@@ -943,10 +957,9 @@ def cmd_index(a):
         if kind == "check":
             summary = f"결정 대기 {pending_decisions(text)}건"
         else:
-            summary = summary_of(text, kind)[:90] if kind not in {"area", "note", "system", "dream"} else ""
-        line = f"- {p.stem}" + (f" ({' '.join(meta)})" if meta else "") + (f" — {summary}" if summary else "")
+            summary = summary_of(text, kind) if kind not in {"area", "note", "system", "dream"} else ""
         folder = rel.parent.as_posix() if top else "(볼트 루트)"
-        groups.setdefault(folder, []).append(line)
+        groups.setdefault(folder, []).append((f"- {p.stem}" + (f" ({' '.join(meta)})" if meta else ""), summary))
     out = ["# 색인", "",
            "> 🤖 `sb index`가 만든 볼트 목록이다. 손으로 고치지 않는다(다시 만들면 덮어쓴다).",
            "> 볼트에서 찾을 때 이 파일을 먼저 읽고 `## 폴더` + 노트 이름 + `.md`로 연다. 없으면 볼트 안에서 `rg -il <키워드>`.",
@@ -954,12 +967,11 @@ def cmd_index(a):
     out += [f"## 10_Daily", "- " + " · ".join(
         f"{k} {len(v)}개" + (f"(최근: {', '.join(sorted(v)[-3:][::-1])})" if v else "") for k, v in daily.items()), ""]
     for folder in sorted(groups, key=lambda f: (f == "(볼트 루트)", f)):
-        rows = sorted(groups[folder])
-        if len(rows) > 50:  # 큰 폴더는 이름만(요약을 빼 색인이 한 번에 읽히게). 하위 폴더로 나눌 때가 됐다는 신호.
-            rows = [re.sub(r" — .*$", "", r) for r in rows]
-            out += [f"## {folder} ({len(rows)}, 50개가 넘어 이름만 — 하위 폴더로 나눌 것)", *rows, ""]
-            continue
-        out += [f"## {folder} ({len(rows)})", *rows, ""]
+        rows, count = sorted(groups[folder]), len(groups[folder])
+        # 색인이 한 번에 읽히게 큰 폴더는 요약을 줄이고, 아주 크면 이름만 둔다(하위 폴더로 나눌 때가 됐다는 신호)
+        cut, note = (90, "") if count <= 50 else (40, ", 50개가 넘어 요약을 줄임") if count <= 150 \
+            else (0, ", 150개가 넘어 이름만 — 하위 폴더로 나눌 것")
+        out += [f"## {folder} ({count}{note})", *(name + (f" — {text[:cut].rstrip()}" if text[:cut] else "") for name, text in rows), ""]
     body = "\n".join(out)
     target = vault.joinpath(*INDEX_NOTE)
     old = note_text(target) if target.exists() else None

@@ -7,6 +7,8 @@ brain-journal.py(Claude Code SessionEnd), brain-dream.py·brain-lint-reminder.py
 - 볼트: BRAIN_DIR > SECOND_BRAIN > ~/.second-brain/config.json "vault".
 - 상태·대기열·잠금: ~/.second-brain/state/ (볼트 밖, 동기화되지 않음). 실행 기록: hook 폴더(~/.second-brain/hooks)의
   brain-<이름>.log (BRAIN_LOG_DIR 로 바꿀 수 있다 — 시험용).
+- 요약용 claude 로그인: ~/.second-brain/claude-token(`claude setup-token` 의 1년짜리 토큰)이 있으면 그것을, 없으면 터미널
+  로그인을 쓴다. 터미널 로그인은 쓰고 있어도 정해진 날에 끝나므로 brain-lint-reminder.py 가 며칠 전부터 알린다.
 - config.json "journal_exclude": 일지·dream 에서 뺄 작업 폴더 경로 조각 목록(예: 개인 문서 폴더).
 - config.json "journal_sources": 일지에 남길 도구(기본 ["claude", "codex"]). Codex 세션은 SessionEnd 를 쓰지 않아서
   30분 넘게 조용해진 뒤 다음 세션(Claude Code·Codex)을 시작할 때 brain-dream.py 따라잡기가 ~/.codex/state_5.sqlite
@@ -44,11 +46,13 @@ SB_CANDIDATES = (CLAUDE_DIR / "skills" / "second-brain" / "scripts" / "sb.py",
 SB_HOME = Path(os.environ.get("SECOND_BRAIN_HOME") or HOME / ".second-brain").expanduser()
 STATE = SB_HOME / "state"
 QUEUE = STATE / "queue"
+TOKEN_FILE = SB_HOME / "claude-token"  # 볼트 밖이라 동기화되지 않는다. 내용은 기록·알림에 쓰지 않는다
 CODEX_HOME = Path(os.environ.get("CODEX_HOME") or HOME / ".codex").expanduser()
 CODEX_DB = "state_5.sqlite"
 
 # hook 과 떼어 낸 프로세스는 셸 설정을 읽지 않는다. claude CLI 가 있는 곳을 앞에 둔다.
-_EXTRA_PATH = [str(HOME / ".local" / "bin"), "/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"]
+# Windows 에는 ~/.local/bin 만: "/bin" 은 C:\bin 이 되고, 그 폴더는 같은 PC 의 다른 사용자도 만들 수 있다.
+_EXTRA_PATH = [str(HOME / ".local" / "bin")] + ([] if os.name == "nt" else ["/opt/homebrew/bin", "/usr/local/bin", "/usr/bin", "/bin"])
 os.environ["PATH"] = os.pathsep.join(_EXTRA_PATH + [os.environ.get("PATH", "")])
 
 CREATE_NO_WINDOW = 0x08000000
@@ -124,12 +128,28 @@ def sb_script():
     return None
 
 
+def _which(name):
+    """shutil.which 에서 드라이브까지 적힌 절대 경로만 받는다. Windows 는 현재 폴더와 상대 PATH 항목도 봐서, 세션을 연 저장소에 든
+    claude.cmd 같은 파일이 실행될 수 있다."""
+    def full(path):
+        return os.path.isabs(path) and bool(os.path.splitdrive(path)[0])
+    found = shutil.which(name)
+    if os.name != "nt" or not found or full(found):
+        return found
+    for folder in os.environ.get("PATH", "").split(os.pathsep):
+        for ext in os.environ.get("PATHEXT", ".COM;.EXE;.BAT;.CMD").split(os.pathsep):
+            path = os.path.join(folder.strip('"'), name + ext)
+            if full(path) and os.path.isfile(path):
+                return path
+    return None
+
+
 def codex_exe():
     """codex 실행 파일: 설정 > PATH > Windows 앱 설치 폴더의 가장 최근 버전. 없으면 None."""
     configured = CFG.get("codex_exe")
     if configured and Path(str(configured)).expanduser().is_file():
         return str(Path(str(configured)).expanduser())
-    found = shutil.which("codex")
+    found = _which("codex")
     if found:
         return found
     local = os.environ.get("LOCALAPPDATA")
@@ -296,7 +316,9 @@ SECRET_EXTRA = (
     r"|(?<!\d)\d{8,10}:[0-9a-z_\-]{30,}"  # Telegram 봇
 )
 SECRET = re.compile(
+    # 값 안에 , ; 따옴표가 있어도 끝까지 지운다. 바로 뒤가 = 나 : 면 다음 항목(…;Database=x)이라 남긴다
     r"(?i)(password|passwd|pwd|비밀번호|비번|api[_-]?key|secret|token|토큰)[\"']?\s*[:=]\s*[\"']?[^\s\"',;]{4,}"
+    r"(?:[,;'\"][^\s\"',;=:]{2,}(?=[\s\"',;]|$))*"
     r"|(?-i:\b[A-Z0-9_]*(?:PASS|PASSWORD|PWD|SECRET|TOKEN|API_?KEY)[A-Z0-9_]*\s*=\s*\S+)"
     r"|(?:비밀번호|비번|패스워드)\s*(?:은|는|이|가|:)?\s*\S{4,}"
     r"|(?-i:\s-P\s+\S+)"  # sqlcmd/mysql 의 -P <비밀번호>
@@ -325,6 +347,9 @@ def scrub(text):
 
 _TAGS = re.compile(r"<(system-reminder|local-command-stdout|local-command-stderr|local-command-caveat|"
                    r"command-message|bash-stdout|bash-stderr)>.*?</\1>", re.S)
+# 앱·다른 세션이 출처 표시 없이 사용자 줄에 끼워 넣는 알림 블록. 사람이 친 말이 아니다
+_INJECTED = re.compile(r"<(side-sessions-event|artifact-view-context|ci-monitor-event|cross-session-message|"
+                       r"task-notification)\b[^>]*>.*?</\1>", re.S)
 # 에이전트 scratchpad(임시 작업 폴더)만 뺀다. 데스크톱 앱의 폴더 없는 대화(scratch-workspaces)는 실제 작업이라 남긴다.
 SKIP_PATH = re.compile(r"(?i)scratchpad")
 DESKTOP_SCRATCH = re.compile(r"(?i)[\\/]scratch-workspaces[\\/]")
@@ -343,6 +368,17 @@ def _content(obj):
     return message.get("content") if isinstance(message, dict) else None
 
 
+def _midturn(obj):
+    """작업 중에 사용자가 끼어들어 친 말(글 또는 블록 목록). 아니면 None.
+    Claude Code 는 이 말을 user 줄이 아니라 attachment(queued_command) 줄로만 남긴다. 작업 알림(task-notification)·
+    다른 세션(peer)·출처 없는 앱 알림(ci-monitor-event)도 같은 꼴이라, 출처가 사람으로 적힌 것만 본다."""
+    a = obj.get("attachment") if obj.get("type") == "attachment" else None
+    if not isinstance(a, dict) or a.get("type") != "queued_command" or a.get("commandMode") != "prompt" or a.get("isMeta"):
+        return None
+    origin = a.get("origin")
+    return a.get("prompt") if isinstance(origin, dict) and origin.get("kind") == "human" else None
+
+
 def _valid(text):
     """기록의 짝 없는 서로게이트(\\ud83d)는 UTF-8 로 쓸 수 없어 일지·dream 을 멈춘다. 읽을 때 ? 로 바꾼다."""
     return text.encode("utf-8", "replace").decode("utf-8")
@@ -358,13 +394,14 @@ def message_of(obj):
     """(role, text) — 사람이 친 말과 Claude 의 글만. 도구 호출·도구 결과·메타·자동 알림·깨진 줄은 None."""
     if not isinstance(obj, dict):
         return None
-    kind = obj.get("type")
+    midturn = _midturn(obj)
+    kind = obj.get("type") if midturn is None else "user"
     if kind not in ("user", "assistant") or obj.get("isMeta") or obj.get("isSidechain") \
             or obj.get("isCompactSummary") or obj.get("isVisibleInTranscriptOnly"):
         return None
     if kind == "user" and not is_human(obj):
         return None
-    content = _content(obj)
+    content = _content(obj) if midturn is None else midturn
     if isinstance(content, str):
         text = _valid(content) if kind == "user" else ""
     elif isinstance(content, list):
@@ -373,7 +410,8 @@ def message_of(obj):
         text = "\n".join(_texts(content, "text"))
     else:
         return None
-    text = _TAGS.sub("", text).strip()
+    text = _TAGS.sub("", text)
+    text = (_INJECTED.sub("", text) if kind == "user" else text).strip()
     return (kind, text) if text else None
 
 
@@ -415,7 +453,8 @@ def read_transcript(path, start=0):
                 if c and c not in seen:
                     seen.append(c)
             if total <= start or ('"type":"user"' not in line and '"type":"assistant"' not in line
-                                  and '"type": "user"' not in line and '"type": "assistant"' not in line):
+                                  and '"type": "user"' not in line and '"type": "assistant"' not in line
+                                  and '"queued_command"' not in line):
                 continue
             try:
                 obj = json.loads(line)
@@ -684,7 +723,7 @@ _AUTH_HEAD = re.compile(r"(?i)\s*(?:failed to authenticate|oauth (?:session|toke
 # 'OAuth token 갱신을 고쳤다' 같은 정상 요약이 대기열을 막지 않게.
 _AUTH_CLI = re.compile(r"(?i)please run /login|authentication_error")
 _AUTH_ANY = re.compile(r"(?i)failed to authenticate|oauth session expired|not logged in|please run /login|"
-                       r"invalid api key|authentication_error|api error:?\s*401")
+                       r"invalid api key|invalid auth token|authentication_error|api error:?\s*401")
 
 
 def _run_model(cmd, prompt, timeout, **kw):
@@ -698,7 +737,8 @@ def _run_model(cmd, prompt, timeout, **kw):
     def stop():
         expired.append(True)
         if os.name == "nt":
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], capture_output=True, timeout=30,
+            taskkill = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "taskkill.exe")
+            subprocess.run([taskkill, "/T", "/F", "/PID", str(p.pid)], capture_output=True, timeout=30,
                            creationflags=CREATE_NO_WINDOW)
         p.kill()
 
@@ -729,14 +769,76 @@ def ask_model(system, prompt, model=None, timeout=240):
     return _ask_claude(system, prompt, model, timeout)
 
 
-def _ask_claude(system, prompt, model, timeout):
-    """도구 없는 claude -p 한 번. 입력은 stdin 으로 넘긴다(명령줄 길이 제한 회피)."""
-    exe = shutil.which("claude")
-    if not exe:
-        raise TransientError("claude CLI 를 찾지 못함(PATH)")
-    # 데스크톱 앱·부모 세션의 CLAUDE* 환경(호스트 인증·세션 ID)을 물려받지 않는다.
+def claude_token():
+    """TOKEN_FILE 의 토큰. 없거나 비었으면 None. PowerShell 5.1 이 만드는 UTF-16·BOM 과, 터미널에서 복사하며 끊긴 줄도 받는다."""
+    try:
+        raw = TOKEN_FILE.read_bytes()
+    except OSError:
+        return None
+    text = raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig", errors="replace")
+    return "".join(text.split()) or None
+
+
+def claude_env():
+    """요약용 claude 에 줄 환경. 데스크톱 앱·부모 세션의 CLAUDE*(호스트 인증·세션 ID)는 물려받지 않는다. 그래서 사용자가
+    CLAUDE_CODE_OAUTH_TOKEN 을 환경 변수로 두어도 앱이 넣은 것과 가릴 수 없어 쓰지 않고, 따로 둔 파일의 토큰만 넣는다."""
     env = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE") or k == "CLAUDE_CONFIG_DIR"}
     env["BRAIN_JOURNAL"] = "1"
+    token = claude_token()
+    if token:
+        if not re.fullmatch(r"[!-~]+", token):  # 그대로 넘기면 CLI 가 인증과 상관없는 오류를 내 대기열 항목이 버려진다
+            raise AuthError(f"토큰 파일의 내용이 토큰 모양이 아님: {TOKEN_FILE}")
+        # ANTHROPIC_API_KEY 등이 남아 있으면 그쪽이 먼저 쓰이고, ANTHROPIC_BASE_URL 이 남아 있으면 토큰이 그 주소로 간다
+        env = {k: v for k, v in env.items() if not k.startswith("ANTHROPIC_")}
+        env["CLAUDE_CODE_OAUTH_TOKEN"] = token  # 저장된 로그인보다 먼저 쓰인다
+    return env
+
+
+def note_login_end(timeout=20):
+    """터미널 claude 로그인이 끝나는 때(`claude auth status` 의 loginExpiresAt)를 상태 login 에 적는다. 옛 CLI 처럼 알 수 없거나
+    이 로그인을 쓰지 않으면(codex·토큰) 비운다. CLI 를 띄우므로 떼어 낸 프로세스에서만 부른다: 세션 시작 hook 은 적어 둔 것만
+    읽는다. 실패해도 부른 쪽의 일(대기열·dream)을 막지 않는다."""
+    ends = None
+    try:
+        exe = None if CFG.get("model_backend") == "codex" or claude_token() else _which("claude")
+        if exe:
+            # 작업 폴더를 hook 폴더로 둔다: npm 의 claude.cmd 는 node 를 현재 폴더에서 먼저 찾는다
+            r = _run_model([exe, "auth", "status"], "", timeout, cwd=str(HOOK_DIR), env=claude_env())
+            try:
+                value = json.loads(r.stdout)["loginExpiresAt"]
+                ends = dt.datetime.fromisoformat(value.replace("Z", "+00:00")).astimezone(TZ).isoformat(timespec="minutes")
+            except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
+                pass  # 로그인 안 됨·옛 CLI·모르는 답
+        if load_state("login").get("ends") != ends:
+            save_state("login", {"ends": ends})
+    except Exception as e:  # noqa: BLE001 — CLI 가 멈추거나 상태 파일이 잡혀 있으면 앞서 적어 둔 것을 남긴다
+        log("common", f"로그인이 끝나는 때를 확인하지 못함: {type(e).__name__}")
+
+
+def claude_login_end():
+    """요약용 claude 로그인이 끝나는 때. 토큰은 파일을 만든 날부터 1년, 터미널 로그인은 note_login_end 가 적어 둔 때. 모르면 None."""
+    try:
+        if claude_token():
+            return dt.datetime.fromtimestamp(TOKEN_FILE.stat().st_mtime, TZ) + dt.timedelta(days=365)
+        return dt.datetime.fromisoformat(load_state("login")["ends"])
+    except (OSError, ValueError, KeyError, TypeError, OverflowError):
+        return None
+
+
+def token_changed_since(when):
+    """토큰 파일을 when(ISO 시각) 뒤에 바꿨는가. 새 토큰을 넣은 뒤 아직 불러 보지 않았는데 '맞지 않다'고 알리지 않게."""
+    try:
+        return dt.datetime.fromtimestamp(TOKEN_FILE.stat().st_mtime, TZ) > dt.datetime.fromisoformat(when)
+    except (OSError, ValueError, TypeError):
+        return False
+
+
+def _ask_claude(system, prompt, model, timeout):
+    """도구 없는 claude -p 한 번. 입력은 stdin 으로 넘긴다(명령줄 길이 제한 회피)."""
+    exe = _which("claude")
+    if not exe:
+        raise TransientError("claude CLI 를 찾지 못함(PATH)")
+    env = claude_env()
     cmd = [exe, "-p", "--model", model, "--setting-sources", "project", "--strict-mcp-config",
            "--tools", "", "--no-session-persistence", "--safe-mode", "--output-format", "text",
            "--system-prompt", system]
@@ -823,13 +925,32 @@ JOURNAL_SYSTEM = """너는 한 개발자의 작업 일지를 적는 기록기다
 출력은 <summary>그 한 줄</summary> 하나만(남길 일이 없으면 <summary>SKIP</summary>). 머리말·생각 과정·따옴표·목록 기호는 쓰지 않는다."""
 
 
+def find_files(folder, pattern):
+    """folder 와 하위 폴더에서 이름이 pattern 인 파일(이름순). 링크를 거쳐 닿는 것은 뺀다: 볼트 밖 파일을 읽거나 고치지 않게."""
+    def key(path):
+        return os.path.normcase(os.path.realpath(path))
+    root, out = os.path.realpath(folder), []
+    try:
+        for p in folder.rglob(pattern):
+            if key(p) == os.path.normcase(os.path.join(root, os.path.relpath(p, folder))):
+                out.append(p)
+    except OSError:
+        pass
+    return sorted(out, key=lambda p: p.name)
+
+
 def journal_path(v, day):
-    return v / "10_Daily" / "Journal" / f"{day} 세션.md"
+    """그날 일지. 지난달 일지를 하위 폴더(예: Journal/2026/11/)로 옮겨 두었으면 그 파일. 같은 이름의 새 파일로 갈라지지 않게."""
+    folder = v / "10_Daily" / "Journal"
+    path = folder / f"{day} 세션.md"
+    return path if path.exists() else next(iter(find_files(folder, path.name)), path)
 
 
 def append_journal(v, when, label, summary):
     day = when.date().isoformat()
     path = journal_path(v, day)
+    if path.is_symlink():
+        raise OSError(f"일지 파일이 링크라 쓰지 않음: {path.name}")
     # 볼트(동기화·백업됨)에 쓰기 직전에 한 번 더 가린다. 요약 도구(claude·codex)와 부른 쪽과 상관없이
     line = scrub(f"- {when:%H:%M} [{label}] {summary}")
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -987,6 +1108,7 @@ def journal_one(v, item, state):
     folder = project_label(cwd or end_cwd)
     label = f"codex·{folder}" if codex else folder
     answer = ask_model(JOURNAL_SYSTEM, f"프로젝트 폴더: {folder}\n<대화>\n{text}\n</대화>")
+    note_auth(True)
     summary = pick_summary(answer)
     if not summary or summary == "SKIP":
         entry.update(done=total, size=size)
@@ -1060,6 +1182,7 @@ def drain_queue(logname, limit=25):
                 log(logname, f"로그인 필요로 중단(대기 {len(queue_items())}건 유지): {e}")
                 return "auth"
             except TransientError as e:
+                note_auth(True)  # 로그인 말고 다른 까닭이다. '로그인이 풀렸다'는 옛 기록을 두면 틀린 안내만 나오거나 아무 안내도 없다
                 log(logname, f"일시 오류로 중단(대기 {len(queue_items())}건 유지, 다음 실행에서 다시): {e}")
                 try:
                     _finish(qp, item, keep=item)  # 다시 쓰면 수정 시각이 바뀌어 맨 뒤로 간다: 이 항목만 실패해도 뒤 항목이 막히지 않게
@@ -1085,7 +1208,6 @@ def drain_queue(logname, limit=25):
                 continue
             finally:
                 save_state("journal", state)
-            note_auth(True)
             _finish(qp, item)
             log(logname, f"{sid}: {result}")
         _expire_old(logname)

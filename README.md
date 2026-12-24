@@ -292,14 +292,23 @@ PARA(Tiago Forte의 분류법)에 영구 노트 폴더를 더한 구조다.
 |---|---|---|
 | Claude Code 세션이 끝날 때. Codex 세션은 30분 넘게 조용해진 뒤 다음 세션(Claude Code·Codex)을 시작할 때 | 그 세션에서 한 일을 한 줄로 요약(`- HH:MM [프로젝트] 요약`, Codex 세션은 `[codex·폴더]`) | `10_Daily/Journal/YYYY-MM-DD 세션.md` |
 | 하루 한 번(세션 시작 때). 7일마다 한 번 정리 제안도 | 대화에서 내가 AI를 교정하거나 선호를 밝힌 대목을 골라 규칙 **제안**(고를 것이 없으면 파일을 만들지 않는다). 규칙이 5개 이상이면 7일마다 합치기·고치기·빼기 **제안**(규칙 수는 Claude Code의 규칙 사본으로 센다) | `00_Inbox/YYYY-MM-DD dream 규칙 제안.md`, `00_Inbox/YYYY-MM-DD dream 규칙 정리 제안.md` → `/inbox`(`$inbox`)에서 승인한 것만 [규칙 원본](#배운-규칙-원본)으로 |
-| 세션 시작 때 | 규칙 사본이 원본과 다르면 맞추고, dream 제안 대기·점검 결과 결정 대기·점검 7일 경과·로그인 풀림을 하루 한 번 알림. 볼트 색인은 일지 따라잡기·대기열·dream 중 할 일이 있을 때(대개 1시간에 한 번) 다시 만든다 | `99_System/색인.md`, 세션 맥락의 `[brain]` 줄 |
+| 세션 시작 때 | 규칙 사본이 원본과 다르면 맞추고, dream 제안 대기·점검 결과 결정 대기·점검 7일 경과·요약용 로그인이 풀렸거나 곧 끝남을 하루 한 번 알림. 볼트 색인은 일지 따라잡기·대기열·dream 중 할 일이 있을 때(대개 1시간에 한 번) 다시 만든다 | `99_System/색인.md`, 세션 맥락의 `[brain]` 줄 |
 
-- **요약 도구의 CLI와 로그인이 필요하다.** 요약 도구가 `claude`면 `claude -p --model haiku`(도구 없음)로 하므로 `claude` 명령(Claude Code CLI, PATH나 `~/.local/bin`)이 있어야 한다. 터미널에서 Claude Code에 로그인해 쓰고 있으면 따로 할 것이 없다. 데스크톱 앱이나 IDE에서만 로그인했다면 터미널에서 `claude auth login`을 한 번 한다(앱 로그인과는 따로다). `codex`면 `codex exec`(읽기 전용, 실행 기록을 남기지 않음, `~/.codex/config.toml`과 실행 규칙 파일은 읽지 않음)로 하므로 `codex` 명령(Windows는 Codex 앱에 든 실행 파일도 찾는다)이 있어야 한다. 로그인은 그대로 쓰지만 `config.toml`에서 바꾼 설정(MCP 서버, 다른 모델 제공자 등)은 요약에 쓰이지 않는다. Codex 앱이나 CLI에 로그인해 두었으면 대개 따로 할 것이 없다(앱 로그인을 요약 실행이 같이 쓰는지는 아직 실측하지 못했다). 로그인이 필요하다고 나오면 터미널에서 `codex login`을 한다. 터미널에 `codex`가 없으면(Windows에서 Codex 앱만 쓸 때) 설치가 `config.json`에 적어 둔 앱의 실행 파일로 한다.
+- **요약 도구의 CLI와 로그인이 필요하다.** 요약 도구가 `claude`면 `claude -p --model haiku`(도구 없음)로 하므로 `claude` 명령(Claude Code CLI, PATH나 `~/.local/bin`)이 있어야 한다. 터미널에서 Claude Code에 로그인해 쓰고 있으면 따로 할 것이 없다. 데스크톱 앱이나 IDE에서만 로그인했다면 터미널에서 `claude auth login`을 한 번 한다(앱 로그인과는 따로다). 이 로그인은 쓰고 있어도 정해진 날에 끝난다(`claude auth status --text`의 `Sign-in ends`). 끝나기 며칠 전부터 `[brain]` 줄이 알려 주고, 매번 다시 하지 않으려면 아래 1년짜리 토큰을 둔다. `codex`면 `codex exec`(읽기 전용, 실행 기록을 남기지 않음, `~/.codex/config.toml`과 실행 규칙 파일은 읽지 않음)로 하므로 `codex` 명령(Windows는 Codex 앱에 든 실행 파일도 찾는다)이 있어야 한다. 로그인은 그대로 쓰지만 `config.toml`에서 바꾼 설정(MCP 서버, 다른 모델 제공자 등)은 요약에 쓰이지 않는다. Codex 앱이나 CLI에 로그인해 두었으면 대개 따로 할 것이 없다(앱 로그인을 요약 실행이 같이 쓰는지는 아직 실측하지 못했다). 로그인이 필요하다고 나오면 터미널에서 `codex login`을 한다. 터미널에 `codex`가 없으면(Windows에서 Codex 앱만 쓸 때) 설치가 `config.json`에 적어 둔 앱의 실행 파일로 한다.
 
   ```powershell
   # Windows (PowerShell) — 터미널에 codex 명령이 없을 때
   & (Get-Content "$HOME\.second-brain\config.json" -Raw -Encoding UTF8 | ConvertFrom-Json).codex_exe login
   ```
+
+  **1년짜리 토큰(선택, 요약 도구가 `claude`일 때)**: 저장소 폴더의 터미널에서 아래 두 명령을 차례로 한다(Claude 유료 요금제 필요). 첫 명령이 토큰을 보여 주고, 두 번째 명령이 붙여 넣기를 기다린다. 위에 나온 토큰을 복사해 붙여 넣고 Enter를 두 번 누르면 한 번 불러 확인한 뒤 `~/.second-brain/claude-token`에 넣는다. 맞지 않으면 아무것도 바꾸지 않는다. 예전 버전을 쓰고 있었다면 [새 버전으로 올리기](#새-버전으로-올리기)부터 한다(예전 hook은 이 토큰을 모른다).
+
+  ```text
+  claude setup-token
+  python tools/setup.py token
+  ```
+
+  Python 명령은 설치 때 쓴 것(`python`·`python3`·`py -3`)으로 바꾼다. 일지·dream 요약만 이 토큰을 쓰고, 토큰이 있으면 `ANTHROPIC_*` 환경 변수(API 키, 다른 주소)는 요약에 넘기지 않는다. 토큰은 비밀번호와 같으니 대화나 노트에 붙여 넣지 않는다. 새어 나갔으면 `claude setup-token`이 토큰과 함께 보여 준 주소에서 취소하고 새로 받는다. 환경 변수 `CLAUDE_CODE_OAUTH_TOKEN`은 hook이 쓰지 않는다(데스크톱 앱이 넣은 값과 가릴 수 없다). 그만 쓰려면 파일을 지운다. 그러면 터미널 로그인으로 돌아간다.
 
   요약 도구의 명령을 찾지 못하면 설치가 `실패:` 줄과 종료 코드 `3`으로 끝난다(나머지는 설치된 상태다). 그 명령을 설치해 PATH(`claude`는 `~/.local/bin`도 된다)에 두고 다시 설치하거나, 다른 에이전트도 쓰면 요약 도구를 그쪽으로 골라 다시 설치한다(예: `-ModelBackend codex -Model <이름>`, bash는 `--model-backend codex --model <이름>`). 로그인 전에는 대기열에 쌓였다가 로그인 뒤 처리되고, 로그인이 풀리면 `[brain]` 줄이 알려 준다.
 - **대화 일부가 요약 모델로 간다.** 사람이 친 말과 AI의 글(도구 결과 제외)이 비밀정보 패턴을 가린 뒤 요약 도구의 계정으로 간다(`claude`는 Anthropic, `codex`는 OpenAI). 사용량도 그 계정에서 쓴다. 볼트에 쓰기 직전에 요약과 dream 제안에서도 비밀정보 패턴을 한 번 더 가린다. 남은 위험: `codex exec`는 도구를 쓰는 Codex 에이전트라서 대화 발췌에 섞인 지시를 따라 이 PC의 파일을 읽어(쓰기는 못 한다) 요약에 넣을 수 있고, 패턴에 맞지 않는 내용은 그대로 볼트에 남는다(`claude`는 도구 없이 돈다). 일지·dream 파일은 볼트 노트라 볼트를 백업하면 함께 올라간다. 빼고 싶은 작업 폴더는 `~/.second-brain/config.json`의 `journal_exclude`에 적는다.
@@ -411,6 +420,8 @@ bash install.sh --remove
 ```powershell
 # Windows (PowerShell)
 Remove-Item -Recurse "$HOME\.second-brain\hooks"
+# 1년짜리 토큰을 넣어 두었을 때(파일을 지워도 토큰은 살아 있다. 더 쓰지 않으면 claude setup-token이 보여 준 주소에서 취소한다)
+Remove-Item "$HOME\.second-brain\claude-token"
 # 대기열·규칙 백업(rules-backup)·옮긴 메모리(removed-memory)까지 지울 때만(필요한 것을 옮긴 뒤에)
 Remove-Item -Recurse "$HOME\.second-brain\state"
 # Claude Code에 설치했을 때
@@ -426,6 +437,8 @@ Remove-Item "$HOME\.claude\hooks\brain_common.py", "$HOME\.claude\hooks\brain-*.
 ```bash
 # macOS / Linux / Windows Git Bash
 rm -rf ~/.second-brain/hooks
+# 1년짜리 토큰을 넣어 두었을 때(파일을 지워도 토큰은 살아 있다. 더 쓰지 않으면 claude setup-token이 보여 준 주소에서 취소한다)
+rm -f ~/.second-brain/claude-token
 # 대기열·규칙 백업(rules-backup)·옮긴 메모리(removed-memory)까지 지울 때만(필요한 것을 옮긴 뒤에)
 rm -rf ~/.second-brain/state
 # Claude Code에 설치했을 때
@@ -640,7 +653,7 @@ python3 ~/.claude/skills/second-brain/scripts/sb.py where
    3. Codex면 앱의 **설정 > Hooks**에서 이 키트의 hook을 신뢰했는지 본다.
    4. `~/.second-brain/hooks/`의 `brain-journal.log`·`brain-dream.log`를 연다. `로그인 필요`가 있으면 아래 2번을 한다.
    5. 그래도 안 되면 [자동 기록](#자동-기록)의 "손으로 한 번 돌리기"로 돌려 본다.
-2. **`[brain] … 로그인이 풀려 있어 …` 알림이 나온다.** 요약 도구가 `claude`면 터미널에서 `claude auth login`, `codex`면 `codex login`을 한 번 한다(터미널에 `codex`가 없을 때는 [자동 기록](#자동-기록)의 명령). 그동안 밀린 요약은 대기열에 남아 있다가 로그인 뒤 처리된다.
+2. **`[brain] … 로그인이 풀려 있어 …` 알림이 나온다.** 요약 도구가 `claude`면 터미널에서 `claude auth login`, `codex`면 `codex login`을 한 번 한다(터미널에 `codex`가 없을 때는 [자동 기록](#자동-기록)의 명령). 그동안 밀린 요약은 대기열에 남아 있다가 로그인 뒤 처리된다. 알림이 토큰(`claude-token`)을 말하면 [자동 기록](#자동-기록)의 1년짜리 토큰 순서대로 새로 받아 넣는다. `claude` 로그인은 정해진 날에 끝나므로, 다시 끊기지 않게 하려면 [자동 기록](#자동-기록)의 1년짜리 토큰을 둔다.
 3. **"오늘 노트 만들어줘"가 `템플릿이 없습니다`로 멈춘다.** 이미 있던 볼트에 이 키트의 템플릿이 없어서다. [빠른 시작](#빠른-시작) B의 3번대로 **Obsidian을 닫고** 스타터 템플릿을 복사한다.
 4. **"기억해"나 `sb rules add`가 `배운 규칙 원본이 없습니다`로 멈춘다.** 처음이라 규칙 원본이 아직 없다. `sb rules import`를 한 번 실행해 빈 원본을 만든 뒤 다시 한다. 같은 볼트를 쓰는 다른 PC가 이미 만들었으면 볼트 동기화가 끝난 뒤에 한다.
 5. **설치 끝에 `실패:` 줄이 나오고 종료 코드가 `3`이다.** 나머지는 설치된 상태다. 그 줄(예: 요약 도구의 명령을 찾지 못함)을 고친 뒤 설치 스크립트를 다시 실행한다([설치](#설치)의 종료 코드).

@@ -1,4 +1,5 @@
 import contextlib
+import inspect
 import io
 import json
 import os
@@ -392,6 +393,15 @@ class MainTests(WizardBase):
         self.assertEqual(code, 0, out)
         self.assertIn("claude auth login", out)
         self.assertNotIn("SECOND_BRAIN_HOME", out)
+        token = self.home / ".second-brain" / "claude-token"  # 1년짜리 토큰을 두었으면 로그인 대신 그 파일을 말한다
+        token.write_text("fake-token-value", encoding="ascii")
+        code, out = self.main("--agents", "claude")
+        self.assertIn(f"{token} 의 토큰을 쓴다", out)
+        self.assertNotIn("claude auth login", out)
+        self.assertNotIn("fake-token-value", out)
+        token.write_text(" \n", encoding="ascii")  # 빈 파일은 hook 도 없는 것으로 본다
+        self.assertIn("claude auth login", self.main("--agents", "claude")[1])
+        token.unlink()
         other = self.home / "elsewhere"
         with mock.patch.dict(os.environ, {"SECOND_BRAIN_HOME": str(other)}):
             code, out = self.main("--agents", "claude")
@@ -771,6 +781,27 @@ class MainTests(WizardBase):
         self.assertIsNotNone(found)
         self.assertEqual(Path(found).parent, local)
 
+    @unittest.skipUnless(os.name == "nt", "현재 폴더를 먼저 찾는 것은 Windows 뿐")
+    def test_programs_in_the_current_folder_are_not_picked(self):
+        # 설치기는 묻기 전에 찾은 codex 를 --version 으로 실행한다. 명령을 친 폴더에 든 파일이면 안 된다
+        trap, real = self.home / "repo", self.home / "on-path"
+        for folder in (trap, trap / "bin", real):
+            folder.mkdir()
+            for name in ("claude", "codex"):
+                (folder / f"{name}.cmd").write_text("@exit 0" + chr(10), encoding="utf-8")
+        back = os.getcwd()
+        os.chdir(trap)
+        try:
+            with mock.patch.object(shutil, "which", REAL_WHICH), mock.patch.dict(os.environ, clear=False) as env:
+                for key in [k for k in env if k.lower() == "nodefaultcurrentdirectoryinexepath"]:
+                    env.pop(key)
+                for first in ("", ".", "bin", os.path.splitdrive(str(trap / "bin"))[1]):
+                    env["PATH"] = first + os.pathsep + str(real)
+                    found = [wizard._find_claude(self.home), wizard._find_codex({}, {}, self.home)[0]]
+                    self.assertEqual([f.lower() for f in found], [str(real / f"{n}.cmd").lower() for n in ("claude", "codex")], first)
+        finally:
+            os.chdir(back)
+
     def test_interactive_list_prompt_reasks_on_unknown_and_accepts_spaces(self):
         self.claude.mkdir()
         self.codex.mkdir()
@@ -1070,6 +1101,19 @@ class MainTests(WizardBase):
         self.assertIn("brain-dream.py", (self.codex / "hooks.json").read_text(encoding="utf-8"))
         self.assertTrue((self.home / ".gemini" / "config" / "skills" / "second-brain" / "SKILL.md").is_file())
 
+    def test_remove_names_the_token_file_and_keeps_it(self):
+        token = self.home / ".second-brain" / "claude-token"
+        token.parent.mkdir(parents=True, exist_ok=True)
+        def remove():
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+                wizard.main(["remove", "--home", str(self.home), "--claude-dir", str(self.claude), "--codex-home", str(self.codex)])
+            return out.getvalue()
+        self.assertNotIn("claude-token", remove())
+        token.write_text("x" * 60, encoding="ascii")
+        self.assertIn(str(token), remove())
+        self.assertTrue(token.exists())
+
     def test_remove_keeps_files(self):
         self.main("--all")
         out = io.StringIO()
@@ -1341,6 +1385,256 @@ class LeftoverFixTests(WizardBase):
                 wizard.cx.copy_codex_skills(self.home)
         self.assertEqual(out.getvalue().count("건너뜀"), 6, out.getvalue())
         self.assertEqual(sorted(p.relative_to(kit).as_posix() for p in kit.rglob("*")), before)
+
+
+class TokenTests(unittest.TestCase):
+    """setup.py token: 붙여 넣은 토큰을 한 번 불러 보고 맞을 때만 넣는다. 가짜 claude 가 토큰을 보고 답한다."""
+
+    GOOD, BAD = "sk-ant-oat01-" + "Good" * 24, "sk-ant-oat01-" + "Baad" * 24
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        self.sb = self.home / ".second-brain"
+        self.path = self.sb / "claude-token"
+        bin_dir = self.home / ".local" / "bin"  # hook 이 PATH 앞에 두는 자리(~/.local/bin)
+        bin_dir.mkdir(parents=True)
+        (bin_dir / "fake.py").write_text(
+            "import os, sys, time\nsys.stdin.read()\nif os.environ.get('FAKE') == 'slow': time.sleep(2)\n"
+            "elif os.environ.get('FAKE'): print('usage limit'); sys.exit(1)\n"
+            "assert 'BRAIN_TRY_TOKEN' not in os.environ\n"
+            f"if os.environ.get('CLAUDE_CODE_OAUTH_TOKEN') == {self.GOOD!r}: print('ok')\n"
+            "else: print('Failed to authenticate. API Error: 401'); sys.exit(1)\n", encoding="utf-8")
+        if os.name == "nt":
+            (bin_dir / "claude.cmd").write_text(f'@"{sys.executable}" "%~dp0fake.py"\n', encoding="utf-8")
+        else:
+            (bin_dir / "claude").write_text(f'#!/bin/sh\nexec "{sys.executable}" "$(dirname "$0")/fake.py"\n', encoding="utf-8")
+            (bin_dir / "claude").chmod(0o755)
+        self.env = {"HOME": tmp.name, "USERPROFILE": tmp.name, "FAKE": ""}
+
+    def run_token(self, pasted, **env):
+        """pasted: 붙여 넣은 글. 예외면 입력하다 그 일이 난 것이다."""
+        def reader(prompt):
+            if isinstance(pasted, BaseException):
+                raise pasted
+            return wizard._joined(pasted.split("\n"))
+        out = io.StringIO()
+        with mock.patch.dict(os.environ, {**self.env, **env}), mock.patch.object(wizard, "_real_terminal", lambda: True), \
+                mock.patch.object(wizard, "_hidden_input", contextlib.nullcontext), contextlib.redirect_stdout(out):
+            code = wizard._token(self.sb, reader)
+        for secret in (self.GOOD, self.BAD, self.GOOD[:30]):
+            self.assertNotIn(secret, out.getvalue())
+        return code, out.getvalue()
+
+    def old_token(self):
+        """쓰던 토큰. 시각은 끝나는 때를 세는 기준이라 실패한 시도가 바꾸면 안 된다."""
+        self.sb.mkdir(exist_ok=True)
+        self.path.write_text(self.GOOD, encoding="ascii")
+        os.utime(self.path, (1_700_000_000, 1_700_000_000))
+        return self.path.read_bytes(), self.path.stat().st_mtime_ns
+
+    def now_token(self):
+        return self.path.read_bytes(), self.path.stat().st_mtime_ns
+
+    def test_good_token_is_checked_then_saved(self):
+        # claude setup-token 화면(2.1.329)을 통째로 복사한 글: 줄 사이마다 빈 줄이 있고, 토큰은 터미널 폭에서 두 줄로 끊긴다
+        screen = ("✓ Long-lived authentication token created", "Your OAuth token (valid for 1 year):",
+                  f"{self.GOOD[:80]}\n {self.GOOD[80:]} ", "Store this token securely. You won't be able to see it again.",
+                  "Use this token by setting: export CLAUDE_CODE_OAUTH_TOKEN=<token>")
+        code, out = self.run_token("\n" + "\n\n".join(screen) + "\n")
+        self.assertEqual((code, self.path.read_bytes()), (0, self.GOOD.encode() + b"\n"), out)
+        self.assertIn("확인하고 넣었습니다", out)
+        self.assertIn("설치 스크립트를 다시 실행", out)  # 설치된 hook 이 없거나 옛 버전이면 토큰을 모른다
+        if os.name != "nt":
+            self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
+        (self.sb / "hooks").mkdir()
+        shutil.copy(KIT / "hooks" / "brain_common.py", self.sb / "hooks")
+        self.assertNotIn("설치 스크립트를 다시 실행", self.run_token(self.GOOD)[1])
+
+    def test_token_is_picked_out_of_the_copied_text(self):
+        one, two = self.GOOD[:80], self.GOOD[80:]
+        for pasted in (f"{one}{two}\n\n", f"{one}\n{two}\n\n", f"\n\n{one}\n  {two}\n\nleftover", f"Your OAuth token:\n{one}\n{two}\nStore this token",
+                       f"Your OAuth token (valid for 1\nyear):\n\n{one}\n{two}\n\nStore"):  # 붙어 있는 화면, 좁은 창
+            self.assertEqual(wizard._joined(pasted.split("\n")), self.GOOD, pasted)
+        # 토큰이 없으면 기다리지 않고 끝난다: 아무것도 붙지 않은 채 Enter 만 누름, 안내문만 복사함
+        for pasted, read in (("\n\n\n", ""), ("Your OAuth token:\n\n\n", "YourOAuthtoken:"), ("hello\n\n\n", "hello")):
+            lines = iter(pasted.split("\n")[:-1] + ["여기까지 읽으면 안 됨"])
+            self.assertEqual(wizard._joined(lines), read)
+            self.assertEqual(list(lines), ["여기까지 읽으면 안 됨"], pasted)
+
+    def test_failed_attempts_leave_the_old_token_as_it_was(self):
+        self.assertEqual(self.run_token(self.BAD)[0], 3)
+        self.assertFalse(self.path.exists())
+        before = self.old_token()
+        code, out = self.run_token(self.BAD)
+        self.assertEqual((code, self.now_token()), (3, before), out)
+        self.assertIn("맞지 않는 토큰", out)
+        with mock.patch.object(wizard, "_try_token", mock.Mock(side_effect=KeyboardInterrupt)):  # 확인하는 동안 Ctrl+C
+            self.assertEqual((self.run_token(self.BAD)[0], self.now_token()), (2, before))
+        with mock.patch.object(wizard, "_TRY_TOKEN", "raise RuntimeError('깨짐')"):  # 확인 코드가 죽으면 맞는 토큰인지 모른다
+            code, out = self.run_token(self.BAD)
+            self.assertEqual((code, self.now_token()), (3, before), out)
+            self.assertIn("확인하는 코드가 실패", out)
+        for pasted in ("", "\n\n", "python tools/setup.py token", "비밀번호" * 20, KeyboardInterrupt(), EOFError()):
+            code, out = self.run_token(pasted)
+            self.assertEqual((code, self.now_token()), (2, before), (pasted, out))
+        self.assertEqual([p.name for p in self.sb.iterdir()], ["claude-token"])
+
+    def test_token_is_kept_when_it_cannot_be_checked_now(self):
+        code, out = self.run_token(self.GOOD, FAKE="busy")
+        self.assertEqual((code, self.path.exists()), (0, True), out)
+        self.assertIn("지금은 확인하지 못했습니다", out)
+        with mock.patch.object(wizard.subprocess, "run", mock.Mock(side_effect=subprocess.TimeoutExpired("python", 120))):
+            self.assertEqual(wizard._try_token(self.sb, self.GOOD), (4, "시간 초과"))
+        # 확인도 못 했는데 모양까지 다르면(두 번 붙여 넣음, 다른 글이 섞임) 쓰던 토큰을 덮어쓰지 않는다
+        before = self.old_token()
+        for pasted in (self.BAD * 2, self.BAD + "Store,this", "export" + "X" * 60):
+            code, out = self.run_token(pasted, FAKE="busy")
+            self.assertEqual((code, self.now_token()), (3, before), out)
+            self.assertIn("모양도 토큰 하나와 달라", out)
+
+    def test_same_token_again_keeps_its_date(self):
+        before = self.old_token()  # 끝나는 날은 파일 시각 + 1년. 다시 쓰면 그날이 밀려 미리 알리지 못한다
+        for busy in ("", "busy"):
+            code, out = self.run_token(self.GOOD, FAKE=busy)
+            self.assertEqual((code, self.now_token()), (0, before), out)
+
+    def test_a_file_that_cannot_be_written_is_explained(self):
+        before = self.old_token()
+        tries = []
+
+        def replace(src, dst):
+            tries.append(dst)
+            if len(tries) < 3 or stuck:
+                raise PermissionError(13, "Access is denied")
+            shutil.move(src, dst)
+        with mock.patch.object(wizard.os, "replace", replace), mock.patch.object(wizard.time, "sleep", lambda s: None), \
+                mock.patch.object(wizard, "_try_token", lambda *a: (0, "ok")):
+            stuck = True
+            code, out = self.run_token(self.BAD)
+            self.assertEqual((code, self.now_token()), (3, before), out)
+            self.assertIn("토큰 파일에 쓰지 못했습니다(Access is denied)", out)
+            self.assertEqual([p.name for p in self.sb.iterdir()], ["claude-token"])  # 토큰이 든 임시 파일을 남기지 않는다
+            stuck = False
+            tries.clear()
+            self.assertEqual((self.run_token(self.BAD)[0], len(tries)), (0, 3))  # 잠깐 잡혀 있던 것이면 기다렸다 넣는다
+        self.assertEqual(self.path.read_text(encoding="ascii").strip(), self.BAD)
+
+    def test_codex_backend_does_not_use_the_token(self):
+        self.sb.mkdir()
+        (self.sb / "config.json").write_text('{"model_backend": "codex"}', encoding="utf-8")
+        self.assertEqual(self.run_token(self.GOOD)[0], 2)
+        self.assertFalse(self.path.exists())
+
+    def test_files_in_the_current_folder_are_not_run(self):
+        trap = self.home / "trap"
+        trap.mkdir()
+        for name in ("json", "tempfile", "subprocess"):
+            (trap / f"{name}.py").write_text(f"open({str(trap / 'ran')!r}, 'w').close()\nraise ImportError('함정')\n", encoding="utf-8")
+        back = os.getcwd()
+        os.chdir(trap)
+        try:
+            code, out = self.run_token(self.GOOD)
+        finally:
+            os.chdir(back)
+        self.assertEqual((code, (trap / "ran").exists()), (0, False), out)
+
+    def test_command_line_reaches_the_right_folder_and_installs_nothing(self):
+        seen = []
+        with mock.patch.object(wizard, "_token", lambda sb_home: seen.append(sb_home) or 7), \
+                mock.patch.dict(os.environ, clear=False) as env:
+            env.pop("SECOND_BRAIN_HOME", None)
+            self.assertEqual(wizard.main(["token", "--home", str(self.home)]), 7)
+            os.environ["SECOND_BRAIN_HOME"] = str(self.home / "elsewhere")
+            wizard.main(["token", "--home", str(self.home)])
+        self.assertEqual(seen, [self.sb, self.home / "elsewhere"])
+        self.assertEqual(sorted(p.name for p in self.home.iterdir()), [".local"])
+
+    def test_only_a_real_terminal_is_asked(self):
+        # AI 도구 셸은 stdin 이 NUL 이다. Windows 는 NUL 도 터미널이라고 답해서, 안내 없이 멈춰 있었다
+        r = subprocess.run([sys.executable, str(KIT / "tools" / "setup.py"), "token", "--home", str(self.home)],
+                           stdin=subprocess.DEVNULL, capture_output=True, timeout=30, env={**os.environ, **self.env})
+        self.assertEqual(r.returncode, 2, r.stdout.decode("utf-8", "replace") + r.stderr.decode("utf-8", "replace"))
+        self.assertIn("터미널에서 직접 실행하세요", r.stdout.decode("utf-8"))
+
+    @unittest.skipUnless(os.name == "nt", "Windows 콘솔")
+    def test_a_real_console_is_accepted(self):
+        hidden = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW, wShowWindow=0)
+        code = "import sys; sys.path.insert(0, sys.argv[1]); import setup; sys.exit(0 if setup._real_terminal() else 5)"
+        r = subprocess.run([sys.executable, "-c", code, str(KIT / "tools")], creationflags=subprocess.CREATE_NEW_CONSOLE,
+                           startupinfo=hidden, timeout=30)
+        self.assertEqual(r.returncode, 0)
+
+    def test_token_is_never_typed_visibly(self):
+        self.assertIs(inspect.signature(wizard._token).parameters["reader"].default, wizard._read_secret)
+
+    def test_console_input_is_read_line_by_line(self):
+        def lines(text):
+            chars = iter(text)
+            out = []
+            with contextlib.suppress(StopIteration, RuntimeError):  # 글이 다 떨어지면 끝
+                for line in wizard._console_lines(lambda: next(chars)):
+                    out.append(line)
+            return out
+        self.assertEqual(lines("ab\r\ncd\re\bf\n\r"), ["ab", "cd", "f", ""])
+        self.assertEqual(lines("\x16a\x1bb\r"), ["ab"])  # Ctrl+V 가 글자로 들어와도 토큰에 섞이지 않는다
+        self.assertEqual(lines("\xe0Ra\x00?b\xe0H\r"), ["ab"])  # Shift+Insert, F5, 위 화살표
+        with self.assertRaises(KeyboardInterrupt):
+            list(wizard._console_lines(iter("ab\x03").__next__))
+
+    @unittest.skipUnless(os.name == "nt", "Windows 콘솔")
+    def test_console_leftovers_never_reach_the_shell(self):
+        keys = list(f"\r\n\r{self.GOOD[:80]}\r\n{self.GOOD[80:]}\r\r{self.BAD}\r")
+        fake = mock.Mock(getwch=lambda: keys.pop(0), kbhit=lambda: bool(keys))
+
+        def check(sb_home, token):
+            self.assertEqual(token, self.GOOD)
+            keys.extend(f"{self.GOOD}\r")  # 확인하는 동안 한 번 더 붙여 넣음
+            return 0, "ok"
+        with mock.patch.dict(sys.modules, {"msvcrt": fake}), mock.patch.object(wizard, "_real_terminal", lambda: True), \
+                mock.patch.object(wizard, "_try_token", check), contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(wizard._token(self.sb), 0)
+        self.assertEqual(keys, [])  # 남으면 셸이 명령으로 실행해 화면과 기록에 남는다
+
+    @unittest.skipIf(os.name == "nt", "macOS·Linux 터미널")
+    def test_whole_command_in_a_terminal(self):
+        import pty
+        import select
+        import time
+        env = {k: v for k, v in {**os.environ, **self.env, "FAKE": "slow"}.items() if k not in ("SECOND_BRAIN_HOME", "SECOND_BRAIN")}
+        pid, fd = pty.fork()
+        if pid == 0:  # 자식: stdin·stdout 이 새 터미널이다
+            os.execve(sys.executable, [sys.executable, str(KIT / "tools" / "setup.py"), "token", "--home", str(self.home)], env)
+        seen = b""
+
+        def read_until(marker):
+            """marker 가 나오거나(None 이면 끝까지) 자식이 끝날 때까지 읽는다."""
+            nonlocal seen
+            end = time.monotonic() + 60
+            while (marker is None or marker not in seen) and time.monotonic() < end:
+                if select.select([fd], [], [], 0.5)[0]:
+                    try:
+                        chunk = os.read(fd, 4096)
+                    except OSError:  # 자식이 끝나면 Linux 는 EIO 를 낸다
+                        return
+                    if not chunk:
+                        return
+                    seen += chunk
+        try:
+            read_until("보이지 않습니다: ".encode("utf-8"))
+            os.write(fd, f"\n{self.GOOD[:80]}\n{self.GOOD[80:]}\n\nleftover\n".encode())
+            read_until("확인합니다".encode("utf-8"))
+            os.write(fd, f"{self.GOOD}\n".encode())  # 확인하는 동안 한 번 더 붙여 넣음
+            read_until(None)
+        finally:
+            os.close(fd)
+            status = os.waitpid(pid, 0)[1]
+        shown = seen.decode("utf-8", "replace")
+        self.assertEqual(status, 0, shown)
+        self.assertIn("확인하고 넣었습니다", shown)
+        self.assertEqual(self.path.read_bytes(), self.GOOD.encode() + b"\n")
+        self.assertNotIn("Good", shown)
 
 
 if __name__ == "__main__":

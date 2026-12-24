@@ -13,7 +13,8 @@
    현재 규칙은 `sb rules list`(원본)와 지침 파일의 규칙 구역 밖 내용이고, 원본이 아직 없으면 CLAUDE.md 전체다.
 3. weekly tidy(7일마다): dream 으로 들어간 규칙(전역 [Lnn] + source: dream 메모리)이 5개 이상이면
    합치기·고치기·빼기 제안을 00_Inbox/<날짜> dream 규칙 정리 제안.md 로 쓴다.
-4. 볼트 색인(99_System/색인.md)을 sb.py index 로 새로 만든다(바뀐 게 있을 때만 쓴다).
+4. 요약용 claude 로그인이 끝나는 때를 적어 둔다(brain-lint-reminder.py 가 며칠 전부터 알린다).
+5. 볼트 색인(99_System/색인.md)을 sb.py index 로 새로 만든다(바뀐 게 있을 때만 쓴다).
 시험: DREAM_FORCE=1(오늘 돌았어도 다시), DREAM_SYNC=1(떼어 내지 않고 끝까지 기다림).
 """
 import os
@@ -142,7 +143,7 @@ def proposed_before(v, days=30, limit=6000):
     남은 자리를 보관함의 최근 규칙부터 채운다. 보관함이 쌓여도 정정·대기 줄이 빠지지 않게."""
     rows, cutoff = [], (today() - dt.timedelta(days=days)).isoformat()  # (우선순위, 줄)
     for folder in ("90_Archive", "00_Inbox"):
-        for p in sorted((v / folder).glob("*dream*.md")):
+        for p in bc.find_files(v / folder, "*dream*.md"):  # 년/월 하위 폴더로 옮긴 것도
             if p.name[:10] < cutoff:
                 continue
             try:
@@ -183,7 +184,9 @@ def collect(since, floor=0):
             if m["ts"].timestamp() <= floor:
                 skipped += 1
                 continue
-            block = bc.scrub(f"### {m['ts']:%Y-%m-%d %H:%M} [{label}]{tag}\nA: {last_answer[-300:]}\nU: {m['text'][:1500]}\n")
+            # 가린 다음에 자른다: 먼저 자르면 값 가운데에서 끊겨 앞머리(sk-, 비밀번호는)가 사라진 조각이 그대로 나간다
+            a, u = bc.scrub(last_answer[-4000:])[-300:], bc.scrub(m["text"][:4000])[:1500]
+            block = bc.scrub(f"### {m['ts']:%Y-%m-%d %H:%M} [{label}]{tag}\nA: {a}\nU: {u}\n")
             rows.append((m["ts"], label, block, session))
             used = True
         if used:
@@ -384,6 +387,7 @@ def daily(v):
             error = f"로그인 필요로 중단(다음 세션 시작 때 다시): {e}"
             break
         except bc.TransientError as e:
+            bc.note_auth(True)
             error = f"일시 오류로 중단(1시간 뒤 세션 시작 때 다시): {e}"
             break
         if answer_items(answer) is None:
@@ -471,6 +475,7 @@ def weekly(v):
         bc.log(NAME, f"weekly: 로그인 필요로 중단: {e}")
         return
     except bc.TransientError as e:
+        bc.note_auth(True)
         bc.log(NAME, f"weekly: 일시 오류로 중단: {e}")
         return
     if answer_items(answer) is None:
@@ -500,6 +505,7 @@ def worker():
                     catchup()
                 except Exception as e:  # noqa: BLE001 — 따라잡기가 깨져도 대기열·dream·색인은 돈다
                     bc.log(NAME, f"따라잡기 오류: {type(e).__name__}: {e}")
+            bc.note_login_end()
             stopped = bc.drain_queue(NAME)
             if stopped == "auth" and dream_due:
                 dream_due = False  # 로그인이 풀렸다. dream 은 다음 세션 시작 때(1시간 뒤부터). 일시 오류는 항목 하나 탓일 수 있어 daily 가 직접 판단한다

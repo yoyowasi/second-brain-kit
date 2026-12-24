@@ -1073,6 +1073,56 @@ class SecondBrainTests(unittest.TestCase):
                                 env=self.env, cwd=self.root)
         self.assertEqual(result.stdout.decode("utf-8").split(), ["2", "2"], result.stderr.decode("utf-8", "replace"))
 
+    def test_dated_files_moved_into_month_folders_are_still_found(self):
+        # 지난달 파일을 10_Daily/2026/11/ 처럼 옮긴 볼트. 옮긴 뒤로 남은 할 일이 목록과 점검에서 사라졌다
+        def put(relative, task):
+            path = self.vault / relative
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(f"- [ ] {task}\n", encoding="utf-8")
+        put("10_Daily/2026/11/2026-11-17.md", "옮긴 할 일")
+        put("10_Daily/2026-12-01.md", "이번 달 할 일")
+        put("10_Daily/Weekly/2026/2026-W47.md", "주간 노트 줄")
+        put("10_Daily/Journal/2026/11/2026-11-17 세션.md", "일지 줄")
+        out = self.sb("tasks", "--older", "2")
+        self.assertLess(out.index("옮긴 할 일"), out.index("이번 달 할 일"))
+        self.assertNotIn("주간 노트 줄", out)
+        self.assertNotIn("일지 줄", out)
+        today = self.sb("today", "--date", "2026-11-17").replace("\\", "/")
+        for path in ("10_Daily/2026/11/2026-11-17.md", "10_Daily/Weekly/2026/2026-W47.md",
+                     "10_Daily/Journal/2026/11/2026-11-17 세션.md"):
+            self.assertIn(f"/{path}  exists=True", today)
+        self.assertRegex(self.sb("today", "--date", "2026-11-18").replace("\\", "/"), r"/10_Daily/2026-11-18\.md  exists=False")
+        # 하위 폴더까지 찾아도 읽기 경계는 그대로: 제외한 폴더, 볼트 밖으로 나가는 링크
+        put("10_Daily/Private/2026-11-20.md", "제외한 할 일")
+        outside = self.root / "outside"
+        outside.mkdir()
+        for name in ("2026-11-20.md", "2026-11-20 세션.md"):
+            (outside / name).write_text("- [ ] 밖의 할 일\n", encoding="utf-8")
+        self.directory_link(outside, self.vault / "10_Daily/linked")
+        self.directory_link(outside, self.vault / "10_Daily/Journal/linked")
+        self.configure(exclude=["10_Daily/Private"])
+        out = self.sb("tasks")
+        self.assertIn("옮긴 할 일", out)
+        self.assertNotIn("제외한 할 일", out)
+        self.assertNotIn("밖의 할 일", out)
+        today = self.sb("today", "--date", "2026-11-20").replace("\\", "/")
+        for path in ("10_Daily/2026-11-20.md", "10_Daily/Journal/2026-11-20 세션.md"):
+            self.assertIn(f"/{path}  exists=False", today)
+
+    def test_index_shortens_then_drops_summaries_of_big_folders(self):
+        def fill(folder, count):
+            (self.vault / folder).mkdir(parents=True, exist_ok=True)
+            for i in range(count):
+                (self.vault / folder / f"{folder[-1]}{i:03} — 이름.md").write_text(
+                    f"---\ntype: resource\ntags: []\ncreated: 2026-10-01T09:00\n---\n# x\n\n## 요약\n- {'가' * 39}나{'다' * 30}\n", encoding="utf-8")
+        for folder, count in (("40_Resources/a", 50), ("40_Resources/b", 51), ("40_Resources/c", 151)):
+            fill(folder, count)
+        self.sb("index")
+        text = (self.vault / "99_System/색인.md").read_text(encoding="utf-8")
+        self.assertIn(f"## 40_Resources/a (50)\n- a000 — 이름 — {'가' * 39}나{'다' * 30}\n", text)
+        self.assertIn(f"## 40_Resources/b (51, 50개가 넘어 요약을 줄임)\n- b000 — 이름 — {'가' * 39}나\n", text)
+        self.assertIn("## 40_Resources/c (151, 150개가 넘어 이름만 — 하위 폴더로 나눌 것)\n- c000 — 이름\n", text)
+
     def test_today_shows_journal_path(self):
         out = self.sb("today", "--date", "2026-10-16")
         self.assertRegex(out, r"journal: .*2026-10-16 세션\.md  exists=False")
